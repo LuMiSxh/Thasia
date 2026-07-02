@@ -26,8 +26,8 @@ importers:
                 specifier: ^2.5.3
                 version: 2.5.3
             anasthasia:
-                specifier: github:LuMiSxh/Anasthasia#v0.1.2
-                version: https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/0ffdfeefd4d3949335baddabcc9be885aa401b70(svelte@5.55.4(@typescript-eslint/types@8.59.0))
+                specifier: github:LuMiSxh/Anasthasia#v0.2.0
+                version: https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/7087a7e3d37bf16c4bb29a1d37f5acc2cc2eeca0(svelte@5.55.4(@typescript-eslint/types@8.59.0))(tailwindcss@4.2.2)
             svelte-eslint-parser:
                 specifier: ^1.8.0
                 version: 1.8.0(svelte@5.55.4(@typescript-eslint/types@8.59.0))
@@ -1168,15 +1168,17 @@ packages:
                 integrity: sha512-IWrosm/yrn43eiKqkfkHis7QioDleaXQHdDVPKg0FSwwd/DuvyX79TZnFOnYpB7dcsFAMmtFztZuXPDvSePkFw==,
             }
 
-    anasthasia@https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/0ffdfeefd4d3949335baddabcc9be885aa401b70:
+    anasthasia@https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/7087a7e3d37bf16c4bb29a1d37f5acc2cc2eeca0:
         resolution:
             {
                 gitHosted: true,
-                tarball: https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/0ffdfeefd4d3949335baddabcc9be885aa401b70,
+                integrity: sha512-4TFnE9MpZ6Z3D/rnY73YzVKsVkL0rPm5Zn0Uw18VrZ0vD4PrweuWiX6kvnZZNzwlb8D6QZKyexpmWGtv/xLlbg==,
+                tarball: https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/7087a7e3d37bf16c4bb29a1d37f5acc2cc2eeca0,
             }
-        version: 0.1.2
+        version: 0.2.0
         peerDependencies:
-            svelte: ^5.0.0
+            svelte: ^5.30.0
+            tailwindcss: ^4.0.0
 
     aria-query@5.3.1:
         resolution:
@@ -2769,12 +2771,13 @@ snapshots:
             json-schema-traverse: 0.4.1
             uri-js: 4.4.1
 
-    anasthasia@https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/0ffdfeefd4d3949335baddabcc9be885aa401b70(svelte@5.55.4(@typescript-eslint/types@8.59.0)):
+    anasthasia@https://codeload.github.com/LuMiSxh/Anasthasia/tar.gz/7087a7e3d37bf16c4bb29a1d37f5acc2cc2eeca0(svelte@5.55.4(@typescript-eslint/types@8.59.0))(tailwindcss@4.2.2):
         dependencies:
             '@fontsource/geist-sans': 5.2.5
             '@fontsource/jetbrains-mono': 5.2.8
             '@tabler/icons-svelte': 3.41.1(svelte@5.55.4(@typescript-eslint/types@8.59.0))
             svelte: 5.55.4(@typescript-eslint/types@8.59.0)
+            tailwindcss: 4.2.2
 
     aria-query@5.3.1: {}
 

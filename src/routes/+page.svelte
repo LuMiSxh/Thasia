@@ -10,7 +10,8 @@
         IconChevronRight,
         IconServer,
     } from '@tabler/icons-svelte';
-    import { Badge, Kbd } from 'anasthasia';
+    import { Badge } from 'anasthasia';
+    import { Kbd } from 'anasthasia/keyboard';
     import { commands, type RuntimeState } from '$types/bindings';
     import pfpUrl from '$assets/pfp.avif';
 
@@ -105,7 +106,7 @@
                        hover:border-anasthasia-accent/60 hover:bg-anasthasia-panel active:translate-y-px"
             >
                 <span
-                    class="pointer-events-none absolute inset-0 bg-accent-gradient opacity-[0.06] transition-opacity duration-200 group-hover:opacity-[0.14]"
+                    class="bg-accent-gradient pointer-events-none absolute inset-0 opacity-[0.06] transition-opacity duration-200 group-hover:opacity-[0.14]"
                     aria-hidden="true"
                 ></span>
 

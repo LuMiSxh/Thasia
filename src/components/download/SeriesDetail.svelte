@@ -124,6 +124,7 @@
                         class="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center 2xl:grid-cols-1"
                     >
                         <SegmentedControl
+                            ariaLabel="Download output mode"
                             class="min-w-0 [&_button]:flex-1 [&_button]:whitespace-nowrap"
                             options={[
                                 { value: 'raw', label: 'Raw images' },

@@ -5,11 +5,13 @@
     import { goto } from '$app/navigation';
     import { page } from '$app/state';
     import Sidebar from '$components/Sidebar.svelte';
-    import { KeyHintBar, keyboard, theme } from 'anasthasia';
-    import { mountedHint } from '$lib/keyhint.svelte';
+    import { theme } from 'anasthasia';
+    import { KeyHintBar, keyboard } from 'anasthasia/keyboard';
+    import { mountedHint, registerShortcuts } from '$lib/keyhint.svelte';
     import { sidebar } from '$lib/sidebar/state.svelte';
     import { wizard } from '$lib/wizard/state.svelte';
     import { applyUiPrefs, loadSettings } from '$lib/settings';
+    import { uiPrefs } from '$lib/ui-prefs.svelte';
 
     let { children } = $props();
 
@@ -46,7 +48,7 @@
         primaryModifier = navigator.platform.startsWith('Mac') ? 'meta' : 'ctrl';
 
         const unmount = keyboard.mount();
-        const cleanup = keyboard.smartRegister([
+        const cleanup = registerShortcuts([
             ...navRoutes.flatMap(({ combo, route }) =>
                 globalCombos(combo).map(
                     (registeredCombo) =>
@@ -58,7 +60,7 @@
                                 goto(route);
                                 return true;
                             },
-                        ] as [string, (event: KeyboardEvent) => boolean]
+                        ] as const
                 )
             ),
         ]);
@@ -81,6 +83,7 @@
             window.removeEventListener('keydown', handleGlobalKeydown);
             unmount();
             cleanup();
+            theme.destroy();
         };
     });
 </script>
@@ -101,7 +104,7 @@
             <div class="flex-1 overflow-auto">
                 {@render children()}
             </div>
-            <KeyHintBar />
+            <KeyHintBar visible={uiPrefs.showKeyHints} />
         </main>
     </div>
 </div>

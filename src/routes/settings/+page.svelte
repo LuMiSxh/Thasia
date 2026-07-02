@@ -1,7 +1,16 @@
 <script lang="ts">
     import { wizard } from '$lib/wizard/state.svelte';
     import { loadSettings, saveSettings, applyToWizard, type Settings } from '$lib/settings';
-    import { duration, Input, SegmentedControl, Toggle, uiPrefs } from 'anasthasia';
+    import {
+        Button,
+        duration,
+        IconButton,
+        Input,
+        PathDisplay,
+        SegmentedControl,
+        Toggle,
+    } from 'anasthasia';
+    import { uiPrefs } from '$lib/ui-prefs.svelte';
     import { onDestroy, onMount } from 'svelte';
     import { fade, slide } from 'svelte/transition';
     import { cubicInOut } from 'svelte/easing';
@@ -154,34 +163,24 @@
                                 </div>
                             </div>
                             <div class="flex gap-2">
-                                <div
-                                    class="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 font-mono text-xs
-                                {defaults.defaultOutputDir
-                                        ? 'text-anasthasia-text'
-                                        : 'text-anasthasia-muted'}"
-                                    title={defaults.defaultOutputDir || undefined}
-                                >
-                                    <span class="truncate">
-                                        {defaults.defaultOutputDir ||
-                                            'No default - wizard starts empty'}
-                                    </span>
-                                </div>
+                                <PathDisplay
+                                    class="min-w-0 flex-1"
+                                    value={defaults.defaultOutputDir}
+                                    empty="No default — wizard starts empty"
+                                />
                                 {#if defaults.defaultOutputDir}
-                                    <button
+                                    <IconButton
+                                        label="Clear default output folder"
+                                        variant="secondary"
                                         onclick={() => (defaults.defaultOutputDir = '')}
                                         title="Clear default"
-                                        aria-label="Clear default output folder"
-                                        class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-anasthasia-border bg-anasthasia-bg text-anasthasia-muted transition-colors duration-150 hover:border-anasthasia-accent/40 hover:text-anasthasia-text"
                                     >
                                         <IconX size={13} />
-                                    </button>
+                                    </IconButton>
                                 {/if}
-                                <button
-                                    onclick={pickDefaultOutputDir}
-                                    class="flex-shrink-0 rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 text-sm text-anasthasia-text transition-colors duration-150 hover:border-anasthasia-accent/40"
-                                >
+                                <Button variant="secondary" onclick={pickDefaultOutputDir}>
                                     Browse…
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     </div>
@@ -211,7 +210,10 @@
                                     </div>
                                 </div>
                             </div>
-                            <Toggle bind:checked={defaults.showKeyHints} />
+                            <Toggle
+                                bind:checked={defaults.showKeyHints}
+                                aria-label="Show keyboard hint bar"
+                            />
                         </div>
                     </div>
                 </div>
@@ -256,6 +258,7 @@
                                 <span class="text-sm font-medium">Container</span>
                             </div>
                             <SegmentedControl
+                                ariaLabel="Default output container"
                                 options={[
                                     { value: 'cbz', label: 'CBZ' },
                                     { value: 'epub', label: 'EPUB' },
@@ -278,6 +281,7 @@
                                         </span>
                                     </div>
                                     <SegmentedControl
+                                        ariaLabel="Default reading direction"
                                         options={[
                                             { value: 'ltr', label: 'LTR' },
                                             { value: 'rtl', label: 'RTL' },
@@ -296,6 +300,7 @@
                                 <span class="text-sm font-medium">Bundling</span>
                             </div>
                             <SegmentedControl
+                                ariaLabel="Default bundling mode"
                                 options={[
                                     { value: 'auto', label: 'Auto' },
                                     { value: 'flatten', label: 'Flatten' },
@@ -327,7 +332,10 @@
                                 />
                                 <span class="text-sm font-medium">Create subdirectory</span>
                             </div>
-                            <Toggle bind:checked={defaults.createDirectory} />
+                            <Toggle
+                                bind:checked={defaults.createDirectory}
+                                aria-label="Create output subdirectory by default"
+                            />
                         </div>
                     </div>
                 </div>

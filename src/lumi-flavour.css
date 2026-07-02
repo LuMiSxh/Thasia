@@ -9,19 +9,20 @@
 
     --color-anasthasia-accent: #b85c00;
     --color-anasthasia-accent-strong: #8f4700;
+    --color-anasthasia-on-accent: #21150a;
 
-    --background-image-accent-gradient: linear-gradient(
+    --background-image-anasthasia-accent-gradient: linear-gradient(
         135deg,
         #f7ba4f 0%,
         #ed8e13 50%,
         #d46a00 100%
     );
 
-    --radius-sm: 0.375rem;
-    --radius-md: 0.5rem;
-    --radius-lg: 0.75rem;
-    --radius-xl: 1rem;
-    --radius-2xl: 1.25rem;
+    --radius-anasthasia-sm: 0.375rem;
+    --radius-anasthasia-md: 0.5rem;
+    --radius-anasthasia-lg: 0.75rem;
+    --radius-anasthasia-xl: 1rem;
+    --radius-anasthasia-2xl: 1.25rem;
 
     /* Volume slot colors — 5 distinct hues ~70° apart on the wheel.
        Tuned dark/saturated for cream backgrounds, avoid amber/yellow (clashes w/ accent). */
@@ -43,8 +44,9 @@
 
     --color-anasthasia-accent: #f29d24;
     --color-anasthasia-accent-strong: #f6c06a;
+    --color-anasthasia-on-accent: #21150a;
 
-    --background-image-accent-gradient: linear-gradient(
+    --background-image-anasthasia-accent-gradient: linear-gradient(
         135deg,
         #fcd086 0%,
         #f29d24 50%,

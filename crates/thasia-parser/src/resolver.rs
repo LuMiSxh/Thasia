@@ -204,7 +204,7 @@ impl Resolver {
         // next-outer = volume (typical convention). Only fills slots still None.
         // Iterate innermost-first.
         if !pure_numbers.is_empty() {
-            pure_numbers.sort_by(|a, b| b.0.cmp(&a.0));
+            pure_numbers.sort_by_key(|entry| std::cmp::Reverse(entry.0));
             let mut iter = pure_numbers.iter();
             if fields.chapter.is_none()
                 && let Some((_, n)) = iter.next()

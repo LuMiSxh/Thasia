@@ -5,7 +5,8 @@
     import { buildConvertOptions, buildVolumeEdits } from '$lib/wizard/payload';
     import { commands, events, type ConversionOutput } from '$types/bindings';
     import { goto } from '$app/navigation';
-    import { Alert, Button, keyboard, ProgressBar } from 'anasthasia';
+    import { Alert, Button, ProgressBar } from 'anasthasia';
+    import { registerShortcuts } from '$lib/keyhint.svelte';
     import { SvelteMap } from 'svelte/reactivity';
     import {
         IconArrowLeft,
@@ -125,7 +126,7 @@
             })
         );
 
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             [
                 'enter',
                 () => {
@@ -289,6 +290,7 @@
                         </span>
                     </div>
                     <ProgressBar
+                        label={`${vol.name} conversion progress`}
                         value={vol.total ? vol.current / vol.total : 0}
                         variant={vol.done ? (vol.success ? 'success' : 'danger') : 'accent'}
                         class="h-1.5"

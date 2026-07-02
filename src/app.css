@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'anasthasia/styles';
+@import 'anasthasia/keyboard/styles';
 @import './lumi-flavour.css';
 
 [role='listbox'] {

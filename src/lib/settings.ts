@@ -1,5 +1,5 @@
 import { wizard, type ColorEnhanceMode, type SharpenMode } from '$lib/wizard/state.svelte';
-import { uiPrefs } from 'anasthasia';
+import { uiPrefs } from '$lib/ui-prefs.svelte';
 
 const STORAGE_KEY = 'thasia:settings';
 

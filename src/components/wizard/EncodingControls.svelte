@@ -78,6 +78,7 @@
             <span class="text-sm font-medium">Format</span>
         </div>
         <SegmentedControl
+            ariaLabel="Image format"
             options={[
                 { value: 'avif', label: 'AVIF' },
                 { value: 'webp', label: 'WebP' },
@@ -101,7 +102,11 @@
                 </div>
             </div>
         </div>
-        <Toggle bind:checked={forceReencode} disabled={format === 'original'} />
+        <Toggle
+            bind:checked={forceReencode}
+            disabled={format === 'original'}
+            aria-label="Force re-encode"
+        />
     </div>
 
     <div class="mx-4 border-t border-anasthasia-border"></div>
@@ -115,7 +120,11 @@
                 <div class="text-xs text-anasthasia-muted">Normalize paper white and ink black</div>
             </div>
         </div>
-        <Toggle bind:checked={cleanTones} disabled={format === 'original'} />
+        <Toggle
+            bind:checked={cleanTones}
+            disabled={format === 'original'}
+            aria-label="Clean scan tones"
+        />
     </div>
 
     <div class="mx-4 border-t border-anasthasia-border"></div>
@@ -130,6 +139,7 @@
             </div>
         </div>
         <SegmentedControl
+            ariaLabel="Color enhancement strength"
             options={[
                 { value: 'off', label: 'Off' },
                 { value: 'mild', label: 'Mild' },
@@ -152,6 +162,7 @@
             </div>
         </div>
         <SegmentedControl
+            ariaLabel="Sharpening strength"
             options={[
                 { value: 'off', label: 'Off' },
                 { value: 'mild', label: 'Mild' },
@@ -175,6 +186,7 @@
             </div>
             <Toggle
                 bind:checked={enableMaxWidth}
+                aria-label="Limit image width"
                 onchange={(v) => {
                     maxWidth = v ? 1920 : null;
                 }}
@@ -208,7 +220,11 @@
                     </div>
                 </div>
             </div>
-            <Toggle bind:checked={autoCrop} disabled={format === 'original'} />
+            <Toggle
+                bind:checked={autoCrop}
+                disabled={format === 'original'}
+                aria-label="Automatically crop whitespace"
+            />
         </div>
         {#if autoCrop}
             <div transition:slide={collapse}>
@@ -235,7 +251,11 @@
                 <div class="text-xs text-anasthasia-muted">Reduce screentone artefacts</div>
             </div>
         </div>
-        <Toggle bind:checked={moireReduction} disabled={format === 'original'} />
+        <Toggle
+            bind:checked={moireReduction}
+            disabled={format === 'original'}
+            aria-label="Reduce moire patterns"
+        />
     </div>
 
     <div class="mx-4 border-t border-anasthasia-border"></div>
@@ -249,7 +269,11 @@
                 <div class="text-xs text-anasthasia-muted">Optimize for e-readers (16 levels)</div>
             </div>
         </div>
-        <Toggle bind:checked={einkDither} disabled={format === 'original'} />
+        <Toggle
+            bind:checked={einkDither}
+            disabled={format === 'original'}
+            aria-label="Apply e-ink dithering"
+        />
     </div>
 
     <div class="mx-4 border-t border-anasthasia-border"></div>
@@ -265,6 +289,10 @@
                 </div>
             </div>
         </div>
-        <Toggle bind:checked={splitDoublePage} disabled={format === 'original'} />
+        <Toggle
+            bind:checked={splitDoublePage}
+            disabled={format === 'original'}
+            aria-label="Split double-page spreads"
+        />
     </div>
 </div>

@@ -199,6 +199,11 @@ mod tests {
             clean_tones: true,
             color_enhance: ColorEnhanceMode::Balanced,
             sharpen: SharpenMode::Mild,
+            auto_crop: true,
+            crop_padding: 12,
+            moire_reduction: true,
+            eink_dither: false,
+            split_double_page: true,
             output_format: OutputFormat::Cbz,
             direction: Direction::Ltr,
             bundle: BundleMode::Auto,
@@ -214,10 +219,11 @@ mod tests {
     }
 
     #[test]
-    fn output_root_rejects_invalid_child_directory_name() {
+    fn output_root_sanitizes_invalid_child_directory_characters() {
         let mut options = options();
         options.output_name = "Series: 01".into();
-        assert!(output_root(&options).is_err());
+        let root = output_root(&options).expect("sanitized output root");
+        assert!(root.ends_with("Series 01"));
     }
 
     #[test]
@@ -237,5 +243,10 @@ mod tests {
         assert!(encode.transform.clean_tones);
         assert_eq!(encode.transform.color_enhance, ColorEnhanceMode::Balanced);
         assert_eq!(encode.transform.sharpen, SharpenMode::Mild);
+        assert!(encode.transform.auto_crop);
+        assert_eq!(encode.transform.crop_padding, 12);
+        assert!(encode.transform.moire_reduction);
+        assert!(!encode.transform.eink_dither);
+        assert!(encode.transform.split_double_page);
     }
 }

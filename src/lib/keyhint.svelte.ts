@@ -1,51 +1,10 @@
-import { keyHint } from 'anasthasia';
+import { keyboard } from 'anasthasia/keyboard';
 
-export { keyHint };
+export { handleKeyHint, keyHint, mountedHint } from 'anasthasia/keyboard';
 
-/** Registers hints for the entire lifetime of the element (mount → destroy). */
-export function mountedHint(node: HTMLElement, keys: [string, string][]) {
-    let cleanup = keyHint.register(keys);
-    return {
-        update(newKeys: [string, string][]) {
-            cleanup();
-            cleanup = keyHint.register(newKeys);
-        },
-        destroy() {
-            cleanup();
-        },
-    };
-}
+type ShortcutHandler = (event: KeyboardEvent) => void | boolean;
 
-/** Registers hints only while the element is focused. */
-export function handleKeyHint(
-    node: HTMLElement,
-    data: { keys: [string, string][]; exclusive?: boolean }
-) {
-    let unregister: (() => void) | null = null;
-
-    const add = () => {
-        unregister?.();
-        unregister = keyHint.register(data.keys);
-    };
-    const remove = () => {
-        unregister?.();
-        unregister = null;
-    };
-
-    node.addEventListener('focus', add);
-    node.addEventListener('blur', remove);
-    if (document.activeElement === node) add();
-
-    return {
-        update(newData: typeof data) {
-            remove();
-            data = newData;
-            if (document.activeElement === node) add();
-        },
-        destroy() {
-            remove();
-            node.removeEventListener('focus', add);
-            node.removeEventListener('blur', remove);
-        },
-    };
+/** Register the tuple form shared by Thasia's shortcuts and visible hint definitions. */
+export function registerShortcuts(shortcuts: Array<readonly [string, ShortcutHandler]>) {
+    return keyboard.registerMany(shortcuts.map(([combo, callback]) => ({ combo, callback })));
 }

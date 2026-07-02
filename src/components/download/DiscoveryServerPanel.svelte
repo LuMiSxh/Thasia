@@ -274,7 +274,11 @@
                             <span>{progressLabel}</span>
                             <span>{Math.round(progress * 100)}%</span>
                         </div>
-                        <ProgressBar value={progress} class="h-1.5" />
+                        <ProgressBar
+                            label="Suwayomi installation progress"
+                            value={progress}
+                            class="h-1.5"
+                        />
                     </div>
                 {/if}
 

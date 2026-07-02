@@ -8,7 +8,10 @@ use tracing::trace;
 
 pub fn auto_tune_avif(img: &image::DynamicImage, tone: ImageTone) -> (f32, u8) {
     let pixels = img.width() as u64 * img.height() as u64;
+    avif_settings_for_pixels(pixels, tone)
+}
 
+fn avif_settings_for_pixels(pixels: u64, tone: ImageTone) -> (f32, u8) {
     let (mut quality, mut speed) = if pixels < AVIF_TINY_THRESHOLD {
         (AVIF_QUALITY_TINY, AVIF_SPEED_TINY)
     } else if pixels < AVIF_SMALL_THRESHOLD {
@@ -22,13 +25,13 @@ pub fn auto_tune_avif(img: &image::DynamicImage, tone: ImageTone) -> (f32, u8) {
     };
 
     if tone != ImageTone::Color {
-        speed = speed.saturating_sub(1);
+        speed = speed.saturating_sub(1).max(AVIF_MIN_SPEED);
         let reduction = if tone == ImageTone::LineArt {
-            AVIF_GRAYSCALE_QUALITY_REDUCTION + 3.0
+            AVIF_GRAYSCALE_QUALITY_REDUCTION + AVIF_LINE_ART_EXTRA_QUALITY_REDUCTION
         } else {
             AVIF_GRAYSCALE_QUALITY_REDUCTION
         };
-        quality = (quality - reduction).max(55.0);
+        quality = (quality - reduction).max(AVIF_MIN_QUALITY);
     }
 
     (quality, speed)
@@ -165,6 +168,55 @@ mod tests {
         let (q_color, _) = auto_tune_avif(&DynamicImage::ImageRgb8(img.clone()), ImageTone::Color);
         let (q_gray, _) = auto_tune_avif(&DynamicImage::ImageRgb8(img), ImageTone::Grayscale);
         assert!(q_gray < q_color);
+    }
+
+    #[test]
+    fn test_large_grayscale_and_line_art_keep_aggressive_settings() {
+        let (gray_quality, gray_speed) =
+            avif_settings_for_pixels(AVIF_LARGE_THRESHOLD, ImageTone::Grayscale);
+        let (line_quality, line_speed) =
+            avif_settings_for_pixels(AVIF_LARGE_THRESHOLD, ImageTone::LineArt);
+
+        assert_eq!(
+            gray_quality,
+            AVIF_QUALITY_HUGE - AVIF_GRAYSCALE_QUALITY_REDUCTION
+        );
+        assert_eq!(
+            line_quality,
+            AVIF_QUALITY_HUGE
+                - AVIF_GRAYSCALE_QUALITY_REDUCTION
+                - AVIF_LINE_ART_EXTRA_QUALITY_REDUCTION
+        );
+        assert_eq!(gray_speed, AVIF_MIN_SPEED);
+        assert_eq!(line_speed, AVIF_MIN_SPEED);
+    }
+
+    #[test]
+    fn test_aggressive_profile_is_smaller_than_previous_profile() {
+        let image = ImageBuffer::from_fn(384, 384, |x, y| {
+            let checker = if (x / 8 + y / 8) % 2 == 0 { 36 } else { 214 };
+            Rgb([
+                checker,
+                ((x * 17 + y * 7) % 256) as u8,
+                ((x * 3 + y * 19) % 256) as u8,
+            ])
+        });
+        let dynamic = DynamicImage::ImageRgb8(image);
+        let previous = ravif::Encoder::new()
+            .with_quality(63.0)
+            .with_speed(7)
+            .with_alpha_quality(AVIF_ALPHA_QUALITY)
+            .with_num_threads(Some(1));
+
+        let previous_bytes = encode_color(&previous, &dynamic, 384, 384).unwrap();
+        let aggressive_bytes = convert_to_avif(&dynamic, ImageTone::Color).unwrap();
+
+        assert!(
+            aggressive_bytes.len() * 100 <= previous_bytes.len() * 90,
+            "aggressive={} previous={}",
+            aggressive_bytes.len(),
+            previous_bytes.len()
+        );
     }
 
     #[test]

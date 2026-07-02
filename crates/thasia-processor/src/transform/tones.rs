@@ -1,5 +1,5 @@
-use image::DynamicImage;
 use crate::encode::grayscale::ImageTone;
+use image::DynamicImage;
 
 pub(super) fn clean_scan_tones(img: &mut DynamicImage, tone: ImageTone) {
     if tone == ImageTone::Color {

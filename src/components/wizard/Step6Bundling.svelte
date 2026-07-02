@@ -3,7 +3,8 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { slide } from 'svelte/transition';
     import { cubicInOut } from 'svelte/easing';
-    import { duration, Input, keyboard, SegmentedControl, Toggle } from 'anasthasia';
+    import { duration, Input, SegmentedControl, Toggle } from 'anasthasia';
+    import { registerShortcuts } from '$lib/keyhint.svelte';
     import { IconStack, IconSeparator } from '@tabler/icons-svelte';
     import WizardStep from './WizardStep.svelte';
 
@@ -27,7 +28,7 @@
 
     let cleanupKb: (() => void) | undefined;
     onMount(() => {
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             ['a', () => ((wizard.bundle = 'auto'), true)],
             ['f', () => ((wizard.bundle = 'flatten'), true)],
         ]);
@@ -54,6 +55,7 @@
                 <span class="text-sm font-medium">Mode</span>
             </div>
             <SegmentedControl
+                ariaLabel="Bundling mode"
                 options={[
                     { value: 'auto', label: 'Auto' },
                     { value: 'flatten', label: 'Flatten' },

@@ -4,7 +4,8 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { open } from '@tauri-apps/plugin-dialog';
     import { commands } from '$types/bindings';
-    import { Alert, Button, Input, keyboard, Toggle } from 'anasthasia';
+    import { Alert, Button, Input, Toggle } from 'anasthasia';
+    import { registerShortcuts } from '$lib/keyhint.svelte';
     import {
         IconAlertCircle,
         IconFileZip,
@@ -119,7 +120,7 @@
 
     let cleanupKb: (() => void) | undefined;
     onMount(() => {
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             ['o', () => (pickSource(), true)],
             ['z', () => (pickArchive(), true)],
             ['d', () => (pickDir(), true)],
@@ -259,7 +260,10 @@
                         <div class="text-sm font-medium">Create subdirectory</div>
                     </div>
                 </div>
-                <Toggle bind:checked={wizard.createDirectory} />
+                <Toggle
+                    bind:checked={wizard.createDirectory}
+                    aria-label="Create output subdirectory"
+                />
             </div>
         </div>
     </div>

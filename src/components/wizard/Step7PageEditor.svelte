@@ -3,9 +3,9 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { open } from '@tauri-apps/plugin-dialog';
     import { SvelteSet } from 'svelte/reactivity';
-    import { Button, keyboard } from 'anasthasia';
+    import { Button } from 'anasthasia';
     import { IconArrowLeft, IconArrowRight, IconPlus, IconRefresh } from '@tabler/icons-svelte';
-    import { mountedHint } from '$lib/keyhint.svelte';
+    import { mountedHint, registerShortcuts } from '$lib/keyhint.svelte';
 
     let {
         onNext,
@@ -98,7 +98,7 @@
     let cleanupKb: (() => void) | undefined;
     let cleanupResize: (() => void) | undefined;
     onMount(() => {
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             [
                 'arrowleft',
                 (e) => {

@@ -207,6 +207,7 @@
             </p>
         </div>
         <SegmentedControl
+            ariaLabel="Discover workspace"
             options={[
                 { value: 'catalog', label: 'Catalog' },
                 { value: 'server', label: 'Suwayomi' },

@@ -2,7 +2,8 @@
     import { onMount, onDestroy } from 'svelte';
     import { wizard } from '$lib/wizard/state.svelte';
     import type { VolumeEdit } from '$lib/wizard/state.svelte';
-    import { Button, keyboard, ProgressBar } from 'anasthasia';
+    import { Button, ProgressBar } from 'anasthasia';
+    import { registerShortcuts } from '$lib/keyhint.svelte';
     import { IconX, IconBook, IconLayoutGrid } from '@tabler/icons-svelte';
     import WizardStep from './WizardStep.svelte';
 
@@ -146,7 +147,7 @@
 
     let cleanupKb: (() => void) | undefined;
     onMount(() => {
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             [
                 'shift+arrowright',
                 (e) => {
@@ -272,6 +273,7 @@
                                 <div class="min-w-0 flex-1">
                                     <div class="mb-1.5 text-sm font-medium">Volume {i + 1}</div>
                                     <ProgressBar
+                                        label={`Volume ${i + 1} allocation`}
                                         value={count / total}
                                         color={slotColor(i)}
                                         class="h-1"
@@ -367,6 +369,7 @@
                         <span class="font-mono">{used}/{total}</span>
                     </div>
                     <ProgressBar
+                        label="Page allocation"
                         value={used / Math.max(total, 1)}
                         variant={usageVariant}
                         class="h-1.5"

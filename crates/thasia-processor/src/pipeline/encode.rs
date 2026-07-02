@@ -17,13 +17,15 @@ pub(super) fn encode_images(
 
     if !opts.transform.split_double_page || opts.format == ImageFormat::Original {
         return vec![
-            encode_image(raw.bytes, &original_ext, opts, fetch_duration).map(|enc| ProcessedImage {
-                parsed_data: base_parsed,
-                image_data: enc.data,
-                ext: enc.ext,
-                width: enc.width,
-                height: enc.height,
-                stats: enc.stats,
+            encode_image(raw.bytes, &original_ext, opts, fetch_duration).map(|enc| {
+                ProcessedImage {
+                    parsed_data: base_parsed,
+                    image_data: enc.data,
+                    ext: enc.ext,
+                    width: enc.width,
+                    height: enc.height,
+                    stats: enc.stats,
+                }
             }),
         ];
     }
@@ -42,14 +44,16 @@ pub(super) fn encode_images(
 
     if halves.len() == 1 {
         let img = halves.into_iter().next().unwrap();
-        let result = encode_decoded_image(img, opts, fetch_duration, decode_ms, split_ms)
-            .map(|enc| ProcessedImage {
-                parsed_data: base_parsed,
-                image_data: enc.data,
-                ext: enc.ext,
-                width: enc.width,
-                height: enc.height,
-                stats: enc.stats,
+        let result =
+            encode_decoded_image(img, opts, fetch_duration, decode_ms, split_ms).map(|enc| {
+                ProcessedImage {
+                    parsed_data: base_parsed,
+                    image_data: enc.data,
+                    ext: enc.ext,
+                    width: enc.width,
+                    height: enc.height,
+                    stats: enc.stats,
+                }
             });
         return vec![result];
     }

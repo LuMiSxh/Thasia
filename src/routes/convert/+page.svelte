@@ -7,8 +7,8 @@
     import { formatAppError } from '$lib/errors';
     import { applyToWizard, loadSettings } from '$lib/settings';
     import { commands } from '$types/bindings';
-    import { Alert, keyboard } from 'anasthasia';
-    import { mountedHint } from '$lib/keyhint.svelte';
+    import { Alert } from 'anasthasia';
+    import { mountedHint, registerShortcuts } from '$lib/keyhint.svelte';
 
     let discoveryScanLoading = $state(false);
     let discoveryScanError = $state('');
@@ -24,7 +24,7 @@
 
         document.addEventListener('wizard:goto', handleGoto);
 
-        const cleanup = keyboard.smartRegister([
+        const cleanup = registerShortcuts([
             [
                 'shift+arrowright',
                 (e) => {

@@ -237,14 +237,14 @@
 
         <div class="flex-shrink-0 px-2">
             <button
-                onclick={() => theme.toggle()}
+                onclick={() => theme.setMode(theme.isDark ? 'light' : 'dark')}
                 class="mb-1 flex h-8 rounded-lg text-anasthasia-muted transition-colors duration-150 hover:bg-anasthasia-panel hover:text-anasthasia-text {sidebar.isOpen
                     ? 'w-full items-center gap-2 px-2'
                     : 'w-8 items-center justify-center px-0'}"
-                title={theme.dark ? 'Light mode' : 'Dark mode'}
-                aria-label={theme.dark ? 'Light mode' : 'Dark mode'}
+                title={theme.isDark ? 'Light mode' : 'Dark mode'}
+                aria-label={theme.isDark ? 'Light mode' : 'Dark mode'}
             >
-                {#if theme.dark}
+                {#if theme.isDark}
                     <IconSun size={15} class="flex-shrink-0" />
                     {#if sidebar.isOpen}
                         <span class="truncate text-sm">Light mode</span>

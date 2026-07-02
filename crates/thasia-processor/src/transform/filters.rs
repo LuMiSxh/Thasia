@@ -52,7 +52,10 @@ fn bilateral_rgb(
     for y in 0..h {
         for x in 0..w {
             let cb = (y as usize * w as usize + x as usize) * 3;
-            let cl = ((raw_in[cb] as u16 * 77 + raw_in[cb + 1] as u16 * 150 + raw_in[cb + 2] as u16 * 29) >> 8) as i32;
+            let cl = ((raw_in[cb] as u16 * 77
+                + raw_in[cb + 1] as u16 * 150
+                + raw_in[cb + 2] as u16 * 29)
+                >> 8) as i32;
             let (mut sw, mut sr, mut sg, mut sb) = (0.0f32, 0.0, 0.0, 0.0);
             let mut ki = 0;
             for dy in -r..=r {
@@ -60,7 +63,10 @@ fn bilateral_rgb(
                     let nx = (x as i32 + dx).clamp(0, w as i32 - 1) as u32;
                     let ny = (y as i32 + dy).clamp(0, h as i32 - 1) as u32;
                     let base = (ny as usize * w as usize + nx as usize) * 3;
-                    let nl = ((raw_in[base] as u16 * 77 + raw_in[base + 1] as u16 * 150 + raw_in[base + 2] as u16 * 29) >> 8) as i32;
+                    let nl = ((raw_in[base] as u16 * 77
+                        + raw_in[base + 1] as u16 * 150
+                        + raw_in[base + 2] as u16 * 29)
+                        >> 8) as i32;
                     let wt = spatial[ki] * range_lut[(nl - cl + 255) as usize];
                     sr += wt * raw_in[base] as f32;
                     sg += wt * raw_in[base + 1] as f32;
@@ -143,9 +149,17 @@ pub(super) fn auto_crop(img: &mut DynamicImage, padding: u32) {
         };
 
         let top = (0..h).find(|&y| !row_bg(y)).unwrap_or(0);
-        let bottom = (0..h).rev().find(|&y| !row_bg(y)).map(|y| y + 1).unwrap_or(h);
+        let bottom = (0..h)
+            .rev()
+            .find(|&y| !row_bg(y))
+            .map(|y| y + 1)
+            .unwrap_or(h);
         let left = (0..w).find(|&x| !col_bg(x)).unwrap_or(0);
-        let right = (0..w).rev().find(|&x| !col_bg(x)).map(|x| x + 1).unwrap_or(w);
+        let right = (0..w)
+            .rev()
+            .find(|&x| !col_bg(x))
+            .map(|x| x + 1)
+            .unwrap_or(w);
 
         (top, bottom, left, right)
     };

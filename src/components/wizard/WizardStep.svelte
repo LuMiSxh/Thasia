@@ -1,9 +1,9 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { onMount, onDestroy } from 'svelte';
-    import { Alert, Button, keyboard } from 'anasthasia';
+    import { Alert, Button } from 'anasthasia';
     import { IconArrowLeft, IconArrowRight } from '@tabler/icons-svelte';
-    import { mountedHint } from '$lib/keyhint.svelte';
+    import { mountedHint, registerShortcuts } from '$lib/keyhint.svelte';
 
     export type ValidationResult = string | string[] | null;
 
@@ -92,7 +92,7 @@
                 },
             ]);
         }
-        if (keys.length > 0) cleanupKb = keyboard.smartRegister(keys);
+        if (keys.length > 0) cleanupKb = registerShortcuts(keys);
     });
     onDestroy(() => cleanupKb?.());
 

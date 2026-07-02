@@ -270,7 +270,11 @@ mod tests {
             }
         });
         let mut img = DynamicImage::ImageRgb8(img);
-        color::enhance_color(&mut img, ColorEnhanceMode::Balanced, crate::encode::grayscale::ImageTone::Color);
+        color::enhance_color(
+            &mut img,
+            ColorEnhanceMode::Balanced,
+            crate::encode::grayscale::ImageTone::Color,
+        );
         let first = img.as_rgb8().unwrap().get_pixel(0, 0).0;
         assert!(first[0] > 150, "red channel should increase");
         assert!(
@@ -283,7 +287,11 @@ mod tests {
     fn color_enhance_skips_grayscale_pages() {
         let img = ImageBuffer::from_fn(20, 20, |_, _| Rgb([120u8, 120u8, 120u8]));
         let mut img = DynamicImage::ImageRgb8(img);
-        color::enhance_color(&mut img, ColorEnhanceMode::Strong, crate::encode::grayscale::ImageTone::Grayscale);
+        color::enhance_color(
+            &mut img,
+            ColorEnhanceMode::Strong,
+            crate::encode::grayscale::ImageTone::Grayscale,
+        );
         assert_eq!(img.as_rgb8().unwrap().get_pixel(0, 0).0, [120, 120, 120]);
     }
 

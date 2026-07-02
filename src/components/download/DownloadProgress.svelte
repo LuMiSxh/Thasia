@@ -63,6 +63,7 @@
             {/if}
         </div>
         <ProgressBar
+            label="Chapter download progress"
             value={progressValue}
             variant={error ? 'danger' : complete ? 'success' : 'accent'}
             class="h-1.5"

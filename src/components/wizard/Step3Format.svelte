@@ -3,7 +3,8 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { slide } from 'svelte/transition';
     import { cubicInOut } from 'svelte/easing';
-    import { duration, Input, keyboard, SegmentedControl, Toggle } from 'anasthasia';
+    import { duration, Input, SegmentedControl, Toggle } from 'anasthasia';
+    import { registerShortcuts } from '$lib/keyhint.svelte';
     import { IconPackage, IconDirection, IconStack, IconSeparator } from '@tabler/icons-svelte';
     import WizardStep from './WizardStep.svelte';
     import EncodingControls from './EncodingControls.svelte';
@@ -36,7 +37,7 @@
 
     let cleanupKb: (() => void) | undefined;
     onMount(() => {
-        cleanupKb = keyboard.smartRegister([
+        cleanupKb = registerShortcuts([
             ['a', () => ((wizard.imageFormat = 'avif'), true)],
             ['w', () => ((wizard.imageFormat = 'webp'), true)],
             ['o', () => ((wizard.imageFormat = 'original'), true)],
@@ -103,6 +104,7 @@
                     <span class="text-sm font-medium">Container</span>
                 </div>
                 <SegmentedControl
+                    ariaLabel="Output container"
                     options={[
                         { value: 'cbz', label: 'CBZ' },
                         { value: 'epub', label: 'EPUB' },
@@ -122,6 +124,7 @@
                             <span class="text-sm font-medium">Reading direction</span>
                         </div>
                         <SegmentedControl
+                            ariaLabel="Reading direction"
                             options={[
                                 { value: 'ltr', label: 'Left to Right' },
                                 { value: 'rtl', label: 'Right to Left' },
@@ -152,6 +155,7 @@
                     <span class="text-sm font-medium">Mode</span>
                 </div>
                 <SegmentedControl
+                    ariaLabel="Bundling mode"
                     options={[
                         { value: 'auto', label: 'Auto' },
                         { value: 'flatten', label: 'Flatten' },

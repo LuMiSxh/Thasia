@@ -115,7 +115,7 @@
                     <div class="text-xs text-anasthasia-muted">Wrap output in a named folder</div>
                 </div>
             </div>
-            <Toggle bind:checked={wizard.createDirectory} />
+            <Toggle bind:checked={wizard.createDirectory} aria-label="Create output subdirectory" />
         </div>
     </div>
 </WizardStep>

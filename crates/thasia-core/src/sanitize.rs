@@ -22,8 +22,7 @@ pub fn sanitize_filename_component(input: &str) -> Result<String> {
     let cleaned: String = trimmed
         .chars()
         .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
         .collect();
 
@@ -89,7 +88,10 @@ mod tests {
             sanitize_filename_component("Jirai nandesu ka? Chihara-san").unwrap(),
             "Jirai nandesu ka Chihara-san"
         );
-        assert_eq!(sanitize_filename_component("foo:bar*baz").unwrap(), "foobarbaz");
+        assert_eq!(
+            sanitize_filename_component("foo:bar*baz").unwrap(),
+            "foobarbaz"
+        );
     }
 
     #[test]
