@@ -9,9 +9,9 @@ pub const AVIF_QUALITY_MEDIUM: f32 = 50.0;
 pub const AVIF_QUALITY_LARGE: f32 = 46.0;
 pub const AVIF_QUALITY_HUGE: f32 = 42.0;
 
-pub const AVIF_SPEED_TINY: u8 = 4;
-pub const AVIF_SPEED_SMALL: u8 = 3;
-pub const AVIF_SPEED_MEDIUM: u8 = 2;
+pub const AVIF_SPEED_TINY: u8 = 2;
+pub const AVIF_SPEED_SMALL: u8 = 2;
+pub const AVIF_SPEED_MEDIUM: u8 = 1;
 pub const AVIF_SPEED_LARGE: u8 = 1;
 pub const AVIF_SPEED_HUGE: u8 = 1;
 
