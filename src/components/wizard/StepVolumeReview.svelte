@@ -21,32 +21,32 @@
     let unit = $derived(scanVols.length > 1 ? 'chapter' : 'page');
     let total = $derived(unit === 'chapter' ? scanVols.length : (scanVols[0]?.pages.length ?? 0));
 
-    let volumeSizes = $state<number[]>([]);
-    let newVolumeInput = $state('');
-    let editingIndex = $state<number | null>(null);
+    function initialVolumeSizes(): number[] {
+        const scans = wizard.scanResult ?? [];
+        if (wizard.pageEdits.length === 0) return [];
+        if (scans.length <= 1) {
+            return [wizard.pageEdits[0]?.pages.length ?? scans[0]?.pages.length ?? 0];
+        }
 
-    $effect.pre(() => {
-        if (volumeSizes.length === 0 && wizard.pageEdits.length > 0) {
-            if (unit === 'chapter') {
-                const groups: number[] = [];
-                let lastVol: number | null = null;
-                let count = 0;
-                for (const scan of wizard.scanResult ?? []) {
-                    if (scan.source_volume_num !== lastVol) {
-                        if (count > 0) groups.push(count);
-                        lastVol = scan.source_volume_num;
-                        count = 1;
-                    } else {
-                        count++;
-                    }
-                }
+        const groups: number[] = [];
+        let lastVolume: number | null = null;
+        let count = 0;
+        for (const scan of scans) {
+            if (scan.source_volume_num !== lastVolume) {
                 if (count > 0) groups.push(count);
-                volumeSizes = groups.length > 0 ? groups : [total];
+                lastVolume = scan.source_volume_num;
+                count = 1;
             } else {
-                volumeSizes = [wizard.pageEdits[0]?.pages.length ?? total];
+                count += 1;
             }
         }
-    });
+        if (count > 0) groups.push(count);
+        return groups;
+    }
+
+    let volumeSizes = $state<number[]>(initialVolumeSizes());
+    let newVolumeInput = $state('');
+    let editingIndex = $state<number | null>(null);
 
     let used = $derived(volumeSizes.reduce((s, n) => s + n, 0));
     let remaining = $derived(total - used);
@@ -56,9 +56,7 @@
     );
 
     let usageVariant = $derived(isValid ? 'success' : isOver ? 'danger' : 'warning') as
-        | 'success'
-        | 'danger'
-        | 'warning';
+        'success' | 'danger' | 'warning';
 
     let itemVolumeMap = $derived(
         (() => {

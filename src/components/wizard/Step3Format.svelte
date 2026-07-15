@@ -35,12 +35,17 @@
         onNext();
     }
 
+    function selectImageFormat(format: typeof wizard.imageFormat) {
+        wizard.selectImageFormat(format);
+        enableMaxWidth = wizard.maxWidth !== null;
+    }
+
     let cleanupKb: (() => void) | undefined;
     onMount(() => {
         cleanupKb = registerShortcuts([
-            ['a', () => ((wizard.imageFormat = 'avif'), true)],
-            ['w', () => ((wizard.imageFormat = 'webp'), true)],
-            ['o', () => ((wizard.imageFormat = 'original'), true)],
+            ['a', () => (selectImageFormat('avif'), true)],
+            ['w', () => (selectImageFormat('webp'), true)],
+            ['o', () => (selectImageFormat('original'), true)],
             ['c', () => ((wizard.container = 'cbz'), true)],
             ['e', () => ((wizard.container = 'epub'), true)],
             ['r', () => ((wizard.container = 'raw'), true)],
@@ -72,6 +77,7 @@
     <div>
         <EncodingControls
             bind:format={wizard.imageFormat}
+            bind:qualityProfile={wizard.qualityProfile}
             bind:maxWidth={wizard.maxWidth}
             bind:enableMaxWidth
             bind:forceReencode={wizard.forceReencode}

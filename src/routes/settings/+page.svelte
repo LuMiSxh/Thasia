@@ -2,29 +2,21 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { loadSettings, saveSettings, applyToWizard, type Settings } from '$lib/settings';
     import {
+        Badge,
         Button,
-        duration,
+        FieldRow,
         IconButton,
         Input,
+        Panel,
         PathDisplay,
         SegmentedControl,
         Toggle,
+        softCollapse,
     } from 'anasthasia';
     import { uiPrefs } from '$lib/ui-prefs.svelte';
-    import { onDestroy, onMount } from 'svelte';
-    import { fade, slide } from 'svelte/transition';
-    import { cubicInOut } from 'svelte/easing';
+    import { onDestroy } from 'svelte';
     import { open } from '@tauri-apps/plugin-dialog';
-    import {
-        IconCheck,
-        IconFileZip,
-        IconDirection,
-        IconStack,
-        IconFolderPlus,
-        IconFolderOpen,
-        IconKeyboard,
-        IconX,
-    } from '@tabler/icons-svelte';
+    import { IconX } from '@tabler/icons-svelte';
     import EncodingControls from '$components/wizard/EncodingControls.svelte';
 
     const initial = loadSettings();
@@ -35,14 +27,7 @@
     let pulseTimer: ReturnType<typeof setTimeout> | undefined;
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-    /** Don't run autosave on the initial $effect that fires from $state setup. */
-    let primed = $state(false);
-
-    onMount(() => {
-        // Defer "primed" until after the initial effect run, so loadSettings()
-        // doesn't immediately re-save itself.
-        queueMicrotask(() => (primed = true));
-    });
+    let skipInitialAutosave = true;
 
     onDestroy(() => {
         clearTimeout(pulseTimer);
@@ -70,6 +55,7 @@
         // Touch every field so the effect tracks them all.
         void [
             defaults.imageFormat,
+            defaults.qualityProfile,
             defaults.container,
             defaults.direction,
             defaults.bundle,
@@ -90,11 +76,12 @@
             defaults.defaultOutputDir,
             maxWidthEnabled,
         ];
-        if (!primed) return;
+        if (skipInitialAutosave) {
+            skipInitialAutosave = false;
+            return;
+        }
         scheduleAutosave();
     });
-
-    const collapse = { duration: duration.base, easing: cubicInOut };
 
     async function pickDefaultOutputDir() {
         const selected = await open({ directory: true, title: 'Select default output folder' });
@@ -122,142 +109,59 @@
             <p class="mt-0.5 text-sm text-anasthasia-muted">Conversion defaults and interface</p>
         </div>
         {#if savedPulse}
-            <span
-                class="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-bold text-emerald-500"
-                in:fade={{ duration: duration.fast }}
-                out:fade={{ duration: duration.base }}
-            >
-                <IconCheck size={12} stroke={3} /> Saved
-            </span>
+            <Badge variant="success">Defaults saved</Badge>
         {/if}
     </div>
 
     <!-- Content -->
-    <div class="flex flex-1 flex-col overflow-y-auto">
-        <div class="flex w-full flex-col gap-4 px-6 py-5">
-            <div class="grid gap-4 xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.6fr)]">
-                <div class="grid gap-4 md:grid-cols-2 xl:flex xl:flex-col">
-                    <div
-                        class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface"
-                    >
-                        <div
-                            class="flex-shrink-0 border-b border-anasthasia-border bg-anasthasia-panel px-4 py-2.5"
-                        >
-                            <span
-                                class="text-[10px] font-bold tracking-widest text-anasthasia-muted uppercase"
-                            >
-                                Destination
-                            </span>
-                        </div>
-                        <div class="flex flex-col gap-2.5 px-4 py-4">
-                            <div class="flex items-center gap-2">
-                                <IconFolderOpen
-                                    size={14}
-                                    class="flex-shrink-0 text-anasthasia-muted"
-                                />
-                                <div>
-                                    <div class="text-sm font-medium">Default output folder</div>
-                                    <div class="text-xs text-anasthasia-muted">
-                                        Pre-filled in the wizard when starting a new conversion
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="flex gap-2">
-                                <PathDisplay
-                                    class="min-w-0 flex-1"
-                                    value={defaults.defaultOutputDir}
-                                    empty="No default — wizard starts empty"
-                                />
-                                {#if defaults.defaultOutputDir}
-                                    <IconButton
-                                        label="Clear default output folder"
-                                        variant="secondary"
-                                        onclick={() => (defaults.defaultOutputDir = '')}
-                                        title="Clear default"
-                                    >
-                                        <IconX size={13} />
-                                    </IconButton>
-                                {/if}
-                                <Button variant="secondary" onclick={pickDefaultOutputDir}>
-                                    Browse…
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div
-                        class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface"
-                    >
-                        <div
-                            class="flex-shrink-0 border-b border-anasthasia-border bg-anasthasia-panel px-4 py-2.5"
-                        >
-                            <span
-                                class="text-[10px] font-bold tracking-widest text-anasthasia-muted uppercase"
-                            >
-                                Interface
-                            </span>
-                        </div>
-                        <div class="flex items-center justify-between px-4 py-4">
-                            <div class="flex items-center gap-2">
-                                <IconKeyboard
-                                    size={14}
-                                    class="flex-shrink-0 text-anasthasia-muted"
-                                />
-                                <div>
-                                    <div class="text-sm font-medium">Keyboard hint bar</div>
-                                    <div class="text-xs text-anasthasia-muted">
-                                        Show shortcut hints at the bottom of the window
-                                    </div>
-                                </div>
-                            </div>
-                            <Toggle
-                                bind:checked={defaults.showKeyHints}
-                                aria-label="Show keyboard hint bar"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                <div
-                    class="grid gap-4 lg:grid-cols-2 2xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]"
+    <div class="flex flex-1 overflow-y-auto px-6 py-5">
+        <div
+            class="grid w-full items-start gap-4 xl:grid-cols-[minmax(20rem,0.75fr)_minmax(0,1.25fr)]"
+        >
+            <div class="flex flex-col gap-4">
+                <Panel
+                    label="Destination"
+                    title="Storage defaults"
+                    headingLevel={2}
+                    animate={false}
                 >
-                    <EncodingControls
-                        bind:format={defaults.imageFormat}
-                        bind:maxWidth={defaults.maxWidth}
-                        bind:enableMaxWidth={maxWidthEnabled}
-                        bind:forceReencode={defaults.forceReencode}
-                        bind:cleanTones={defaults.cleanTones}
-                        bind:colorEnhance={defaults.colorEnhance}
-                        bind:sharpen={defaults.sharpen}
-                        bind:autoCrop={defaults.autoCrop}
-                        bind:cropPadding={defaults.cropPadding}
-                        bind:moireReduction={defaults.moireReduction}
-                        bind:einkDither={defaults.einkDither}
-                        bind:splitDoublePage={defaults.splitDoublePage}
-                    />
-
-                    <div
-                        class="flex flex-col overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface"
+                    <FieldRow
+                        label="Default output folder"
+                        hint="Pre-filled when a new conversion starts"
+                        orientation="vertical"
                     >
-                        <div
-                            class="flex-shrink-0 border-b border-anasthasia-border bg-anasthasia-panel px-4 py-2.5"
-                        >
-                            <span
-                                class="text-[10px] font-bold tracking-widest text-anasthasia-muted uppercase"
-                            >
-                                Output
-                            </span>
+                        <div class="flex w-full gap-2">
+                            <PathDisplay
+                                class="min-w-0 flex-1"
+                                value={defaults.defaultOutputDir}
+                                empty="No default — choose a folder in the wizard"
+                            />
+                            {#if defaults.defaultOutputDir}
+                                <IconButton
+                                    label="Clear default output folder"
+                                    variant="secondary"
+                                    onclick={() => (defaults.defaultOutputDir = '')}
+                                    title="Clear default"
+                                >
+                                    <IconX size={13} />
+                                </IconButton>
+                            {/if}
+                            <Button variant="secondary" onclick={pickDefaultOutputDir}>
+                                Browse…
+                            </Button>
                         </div>
+                    </FieldRow>
+                </Panel>
 
-                        <div class="flex flex-col gap-2.5 px-4 py-3">
-                            <div class="flex items-center gap-2">
-                                <IconFileZip
-                                    size={14}
-                                    class="flex-shrink-0 text-anasthasia-muted"
-                                />
-                                <span class="text-sm font-medium">Container</span>
-                            </div>
+                <Panel label="Output" title="Package defaults" headingLevel={2} animate={false}>
+                    <div class="flex flex-col gap-4">
+                        <FieldRow
+                            label="Container"
+                            hint="File format written for each output volume"
+                            orientation="vertical"
+                        >
                             <SegmentedControl
+                                class="w-full"
                                 ariaLabel="Default output container"
                                 options={[
                                     { value: 'cbz', label: 'CBZ' },
@@ -266,20 +170,11 @@
                                 ]}
                                 bind:value={defaults.container}
                             />
-                            {#if defaults.container === 'epub'}
-                                <div
-                                    class="flex items-center justify-between"
-                                    transition:slide={collapse}
-                                >
-                                    <div class="flex items-center gap-1.5">
-                                        <IconDirection
-                                            size={13}
-                                            class="flex-shrink-0 text-anasthasia-muted"
-                                        />
-                                        <span class="text-xs text-anasthasia-muted">
-                                            Reading direction
-                                        </span>
-                                    </div>
+                        </FieldRow>
+
+                        {#if defaults.container === 'epub'}
+                            <div transition:softCollapse>
+                                <FieldRow label="Reading direction">
                                     <SegmentedControl
                                         ariaLabel="Default reading direction"
                                         options={[
@@ -288,58 +183,84 @@
                                         ]}
                                         bind:value={defaults.direction}
                                     />
-                                </div>
-                            {/if}
-                        </div>
-
-                        <div class="mx-4 border-t border-anasthasia-border"></div>
-
-                        <div class="flex flex-col gap-2.5 px-4 py-3">
-                            <div class="flex items-center gap-2">
-                                <IconStack size={14} class="flex-shrink-0 text-anasthasia-muted" />
-                                <span class="text-sm font-medium">Bundling</span>
+                                </FieldRow>
                             </div>
-                            <SegmentedControl
-                                ariaLabel="Default bundling mode"
-                                options={[
-                                    { value: 'auto', label: 'Auto' },
-                                    { value: 'flatten', label: 'Flatten' },
-                                ]}
-                                bind:value={defaults.bundle}
-                            />
-                            {#if defaults.bundle === 'auto'}
-                                <div class="flex flex-col gap-3" transition:slide={collapse}>
-                                    <Input
-                                        label="Volume separator"
-                                        bind:value={defaults.volumeSeparator}
-                                        hint={`e.g. "Manga${defaults.volumeSeparator}1"`}
-                                    />
-                                    <Toggle
-                                        bind:checked={defaults.hideSingleVolume}
-                                        label="Omit volume number when only one volume"
-                                    />
-                                </div>
-                            {/if}
-                        </div>
+                        {/if}
 
-                        <div class="mx-4 border-t border-anasthasia-border"></div>
-
-                        <div class="flex items-center justify-between gap-4 px-4 py-3">
-                            <div class="flex items-center gap-2">
-                                <IconFolderPlus
-                                    size={14}
-                                    class="flex-shrink-0 text-anasthasia-muted"
+                        <div class="border-t border-anasthasia-border pt-4">
+                            <FieldRow
+                                label="Volume handling"
+                                hint="Keep detected volumes or merge everything"
+                                orientation="vertical"
+                            >
+                                <SegmentedControl
+                                    class="w-full"
+                                    ariaLabel="Default bundling mode"
+                                    options={[
+                                        { value: 'auto', label: 'Detected volumes' },
+                                        { value: 'flatten', label: 'Single volume' },
+                                    ]}
+                                    bind:value={defaults.bundle}
                                 />
-                                <span class="text-sm font-medium">Create subdirectory</span>
+                            </FieldRow>
+                        </div>
+
+                        {#if defaults.bundle === 'auto'}
+                            <div class="flex flex-col gap-3" transition:softCollapse>
+                                <Input
+                                    label="Volume separator"
+                                    bind:value={defaults.volumeSeparator}
+                                    hint={`Example: "Manga${defaults.volumeSeparator}1"`}
+                                />
+                                <Toggle
+                                    bind:checked={defaults.hideSingleVolume}
+                                    label="Omit the number when there is only one volume"
+                                />
                             </div>
-                            <Toggle
-                                bind:checked={defaults.createDirectory}
-                                aria-label="Create output subdirectory by default"
-                            />
+                        {/if}
+
+                        <div class="border-t border-anasthasia-border pt-4">
+                            <FieldRow
+                                label="Create a subdirectory"
+                                hint="Place the conversion inside a folder named after the output"
+                            >
+                                <Toggle
+                                    bind:checked={defaults.createDirectory}
+                                    aria-label="Create output subdirectory by default"
+                                />
+                            </FieldRow>
                         </div>
                     </div>
-                </div>
+                </Panel>
+
+                <Panel label="Interface" title="Desktop workspace" headingLevel={2} animate={false}>
+                    <FieldRow
+                        label="Keyboard hint bar"
+                        hint="Show relevant shortcuts at the bottom of the window"
+                    >
+                        <Toggle
+                            bind:checked={defaults.showKeyHints}
+                            aria-label="Show keyboard hint bar"
+                        />
+                    </FieldRow>
+                </Panel>
             </div>
+
+            <EncodingControls
+                bind:format={defaults.imageFormat}
+                bind:qualityProfile={defaults.qualityProfile}
+                bind:maxWidth={defaults.maxWidth}
+                bind:enableMaxWidth={maxWidthEnabled}
+                bind:forceReencode={defaults.forceReencode}
+                bind:cleanTones={defaults.cleanTones}
+                bind:colorEnhance={defaults.colorEnhance}
+                bind:sharpen={defaults.sharpen}
+                bind:autoCrop={defaults.autoCrop}
+                bind:cropPadding={defaults.cropPadding}
+                bind:moireReduction={defaults.moireReduction}
+                bind:einkDither={defaults.einkDither}
+                bind:splitDoublePage={defaults.splitDoublePage}
+            />
         </div>
     </div>
 </div>

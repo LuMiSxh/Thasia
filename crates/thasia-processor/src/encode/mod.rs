@@ -1,7 +1,7 @@
-pub mod avif;
-pub mod constants;
-pub mod grayscale;
-pub mod webp;
+mod avif;
+mod constants;
+pub(crate) mod grayscale;
+mod webp;
 
-pub use avif::convert_to_avif;
-pub use webp::convert_to_webp;
+pub(crate) use avif::convert_to_avif;
+pub(crate) use webp::convert_to_webp;

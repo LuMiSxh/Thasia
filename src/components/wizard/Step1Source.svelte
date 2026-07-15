@@ -37,6 +37,7 @@
     }
 
     function applySource(path: string) {
+        scanError = '';
         wizard.sourcePath = path;
         wizard.scanResult = null;
         wizard.pageEdits = [];
@@ -100,6 +101,10 @@
                 scanError = formatAppError(result.error);
                 return;
             }
+            if (result.data.length === 0) {
+                scanError = 'No supported images were found in this source.';
+                return;
+            }
             wizard.scanResult = result.data;
             wizard.pageEdits = result.data.map((vol) => ({
                 volumeNum: vol.volume_num,
@@ -136,13 +141,6 @@
         ]);
     });
     onDestroy(() => cleanupKb?.());
-
-    $effect(() => {
-        if (wizard.outputDir && dirError) dirError = '';
-    });
-    $effect(() => {
-        if (wizard.outputName.trim() && nameError) nameError = '';
-    });
 </script>
 
 <WizardStep
@@ -245,6 +243,9 @@
                 <div class="min-w-0 flex-1">
                     <Input
                         bind:value={wizard.outputName}
+                        oninput={() => {
+                            if (wizard.outputName.trim()) nameError = '';
+                        }}
                         error={nameError}
                         hint={nameError ? undefined : 'Volume numbers are appended automatically'}
                     />

@@ -3,6 +3,7 @@
     import '../app.css';
     import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
+    import { resolve } from '$app/paths';
     import { page } from '$app/state';
     import Sidebar from '$components/Sidebar.svelte';
     import { theme } from 'anasthasia';
@@ -15,7 +16,8 @@
 
     let { children } = $props();
 
-    type NavRoute = { combo: string; label: string; route: string };
+    type AppRoute = '/' | '/convert' | '/discover' | '/settings';
+    type NavRoute = { combo: string; label: string; route: AppRoute };
 
     const navRoutes: NavRoute[] = [
         { combo: '1', label: 'Home', route: '/' },
@@ -57,7 +59,7 @@
                             (event: KeyboardEvent) => {
                                 if (wizard.converting) return false;
                                 event.preventDefault();
-                                goto(route);
+                                goto(resolve(route));
                                 return true;
                             },
                         ] as const

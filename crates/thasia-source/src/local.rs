@@ -72,37 +72,11 @@ impl Source for LocalSource {
     async fn discover(&self) -> Result<mpsc::Receiver<DiscoveredImage>> {
         let (tx, rx) = mpsc::channel(5000);
         let root = self.root.clone();
+        let images = tokio::task::spawn_blocking(move || discover_images(&root)).await??;
 
-        tokio::task::spawn_blocking(move || {
-            let mut entries: Vec<_> = WalkDir::new(&root)
-                .into_iter()
-                .filter_map(|e| e.ok())
-                .filter(|e| {
-                    e.file_type().is_file()
-                        && e.path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| IMAGE_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
-                            .unwrap_or(false)
-                })
-                .collect();
-
-            entries.sort_by(|a, b| {
-                natord::compare(&a.path().to_string_lossy(), &b.path().to_string_lossy())
-            });
-
-            for entry in entries {
-                let relative = entry
-                    .path()
-                    .strip_prefix(&root)
-                    .unwrap_or_else(|_| entry.path())
-                    .to_string_lossy()
-                    .into_owned();
-                let img = DiscoveredImage {
-                    absolute_path: entry.path().to_path_buf(),
-                    relative_path: relative,
-                };
-                if tx.blocking_send(img).is_err() {
+        tokio::spawn(async move {
+            for image in images {
+                if tx.send(image).await.is_err() {
                     break;
                 }
             }
@@ -115,6 +89,31 @@ impl Source for LocalSource {
         let path = img.absolute_path.clone();
         Ok(tokio::task::spawn_blocking(move || fetch_local_file(&path)).await??)
     }
+}
+
+fn discover_images(root: &Path) -> Result<Vec<DiscoveredImage>> {
+    let mut entries = WalkDir::new(root)
+        .into_iter()
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.retain(|entry| entry.file_type().is_file() && is_supported_image_path(entry.path()));
+    entries
+        .sort_by(|a, b| natord::compare(&a.path().to_string_lossy(), &b.path().to_string_lossy()));
+
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let relative_path = entry
+                .path()
+                .strip_prefix(root)
+                .unwrap_or_else(|_| entry.path())
+                .to_string_lossy()
+                .into_owned();
+            DiscoveredImage {
+                absolute_path: entry.into_path(),
+                relative_path,
+            }
+        })
+        .collect())
 }
 
 fn is_supported_image_path(path: &Path) -> bool {
@@ -154,8 +153,23 @@ fn extract_archive_images_preserve_paths(path: &Path, dest_root: &Path) -> Resul
         if entry.is_dir() {
             continue;
         }
-        let Some(enclosed) = entry.enclosed_name() else {
-            continue;
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(SourceError::archive(format!(
+                "Archive contains a symbolic link: {}",
+                entry.name()
+            )));
+        }
+        let enclosed = match entry.enclosed_name() {
+            Some(enclosed) => enclosed,
+            None => {
+                return Err(SourceError::archive(format!(
+                    "Archive contains an unsafe path: {}",
+                    entry.name()
+                )));
+            }
         };
         if !is_supported_image_path(&enclosed) {
             continue;

@@ -29,12 +29,18 @@ pub(crate) enum ConvertError {
     Cancelled,
     #[error("Output path was not initialized")]
     MissingOutputPath,
+    #[error("The conversion plan has no volumes")]
+    EmptyPlan,
     #[error("Volume {volume_num} completed with missing pages ({actual}/{expected})")]
     IncompleteVolume {
         volume_num: u32,
         expected: u32,
         actual: u32,
     },
+    #[error("Volume {volume_num} has no included pages")]
+    EmptyVolume { volume_num: u32 },
+    #[error("Page {page_index} no longer exists in scanned volume {volume_num}")]
+    MissingOriginalPage { volume_num: u32, page_index: u32 },
     #[error("State lock failed: {0}")]
     StateLock(String),
     #[error("Failed to create output directory {path:?}: {source}")]
@@ -68,7 +74,10 @@ impl ConvertError {
             ConvertError::MissingSource => "thasia::convert::missing_source",
             ConvertError::Cancelled => "thasia::convert::cancelled",
             ConvertError::MissingOutputPath => "thasia::convert::missing_output_path",
+            ConvertError::EmptyPlan => "thasia::convert::empty_plan",
             ConvertError::IncompleteVolume { .. } => "thasia::convert::incomplete_volume",
+            ConvertError::EmptyVolume { .. } => "thasia::convert::empty_volume",
+            ConvertError::MissingOriginalPage { .. } => "thasia::convert::missing_original_page",
             ConvertError::StateLock(_) => "thasia::state::lock",
             ConvertError::CreateOutputDir { .. } => "thasia::convert::create_output_dir",
             ConvertError::InvalidOutputName(_) => "thasia::convert::invalid_output_name",
@@ -87,7 +96,10 @@ impl ConvertError {
             | ConvertError::MissingScanResult
             | ConvertError::MissingSource
             | ConvertError::MissingOutputPath
+            | ConvertError::EmptyPlan
             | ConvertError::IncompleteVolume { .. }
+            | ConvertError::EmptyVolume { .. }
+            | ConvertError::MissingOriginalPage { .. }
             | ConvertError::UnsupportedCustomImage { .. }
             | ConvertError::CustomImageNotFile { .. }
             | ConvertError::CustomImageTooLarge { .. } => ErrorSeverity::Recoverable,

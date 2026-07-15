@@ -71,13 +71,6 @@ impl ToneSample {
     }
 }
 
-/// Detects if an image is predominantly grayscale using distributed sampling.
-/// This approach samples ~1024 evenly distributed pixels in cache-friendly
-/// row-major order without downscaling.
-pub fn is_grayscale(img: &DynamicImage) -> bool {
-    classify_image_tone(img) != ImageTone::Color
-}
-
 pub fn classify_image_tone(img: &DynamicImage) -> ImageTone {
     // Native grayscale formats — fast path
     if matches!(
@@ -181,7 +174,7 @@ mod tests {
     fn test_native_luma_is_grayscale() {
         let img: image::GrayImage = ImageBuffer::new(10, 10);
         let dyn_img = DynamicImage::ImageLuma8(img);
-        assert!(is_grayscale(&dyn_img));
+        assert_ne!(classify_image_tone(&dyn_img), ImageTone::Color);
     }
 
     #[test]
@@ -189,7 +182,7 @@ mod tests {
         let img: image::RgbImage =
             ImageBuffer::from_fn(100, 100, |_, _| Rgb([128u8, 128u8, 128u8]));
         let dyn_img = DynamicImage::ImageRgb8(img);
-        assert!(is_grayscale(&dyn_img));
+        assert_ne!(classify_image_tone(&dyn_img), ImageTone::Color);
     }
 
     #[test]
@@ -210,13 +203,13 @@ mod tests {
         let img: image::RgbaImage =
             ImageBuffer::from_fn(100, 100, |_, _| Rgba([200u8, 200u8, 200u8, 255u8]));
         let dyn_img = DynamicImage::ImageRgba8(img);
-        assert!(is_grayscale(&dyn_img));
+        assert_ne!(classify_image_tone(&dyn_img), ImageTone::Color);
     }
 
     #[test]
     fn test_color_image_is_not_grayscale() {
         let img: image::RgbImage = ImageBuffer::from_fn(100, 100, |_, _| Rgb([255u8, 0u8, 0u8]));
         let dyn_img = DynamicImage::ImageRgb8(img);
-        assert!(!is_grayscale(&dyn_img));
+        assert_eq!(classify_image_tone(&dyn_img), ImageTone::Color);
     }
 }

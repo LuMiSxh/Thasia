@@ -4,7 +4,7 @@ use crate::state::{
 };
 use thasia_core::{
     OutputFormat,
-    models::{ColorEnhanceMode, ImageFormat, SharpenMode},
+    models::{ColorEnhanceMode, ImageFormat, QualityProfile, SharpenMode},
 };
 
 pub fn build(options: ConvertOptions, edits: Vec<VolumeEdit>) -> PipelinePlan {
@@ -64,15 +64,25 @@ fn decode_stage(options: &ConvertOptions, reencodes: bool) -> PipelineStage {
         enabled: reencodes,
         steps: vec![
             step(
+                "split-double-page",
+                "Split wide spreads",
+                "geometry",
+                reencodes && options.split_double_page,
+                false,
+                PipelineCostClass::Medium,
+                PipelineStepEffects {
+                    dimensions: true,
+                    passthrough: true,
+                    ..PipelineStepEffects::default()
+                },
+            ),
+            step(
                 "passthrough",
                 "Pass through matching files",
                 "decode",
                 reencodes
                     && !options.force_reencode
-                    && options.max_width.is_none()
-                    && !options.clean_tones
-                    && options.color_enhance == ColorEnhanceMode::Off
-                    && options.sharpen == SharpenMode::Off,
+                    && !options.transform_options().disables_passthrough(),
                 true,
                 PipelineCostClass::Cheap,
                 PipelineStepEffects {
@@ -154,6 +164,19 @@ fn transform_stage(options: &ConvertOptions, reencodes: bool) -> PipelineStage {
                 },
             ),
             step(
+                "reduce-moire",
+                "Reduce moiré",
+                "cleanup",
+                reencodes && options.moire_reduction,
+                false,
+                PipelineCostClass::Medium,
+                PipelineStepEffects {
+                    pixels: true,
+                    passthrough: true,
+                    ..PipelineStepEffects::default()
+                },
+            ),
+            step(
                 "enhance-color",
                 color_enhance_label(options.color_enhance),
                 "enhance",
@@ -173,6 +196,33 @@ fn transform_stage(options: &ConvertOptions, reencodes: bool) -> PipelineStage {
                 reencodes && options.sharpen != SharpenMode::Off,
                 false,
                 PipelineCostClass::Medium,
+                PipelineStepEffects {
+                    pixels: true,
+                    passthrough: true,
+                    ..PipelineStepEffects::default()
+                },
+            ),
+            step(
+                "auto-crop",
+                "Crop page borders",
+                "geometry",
+                reencodes && options.auto_crop,
+                false,
+                PipelineCostClass::Medium,
+                PipelineStepEffects {
+                    dimensions: true,
+                    pixels: true,
+                    passthrough: true,
+                    ..PipelineStepEffects::default()
+                },
+            ),
+            step(
+                "eink-dither",
+                "Dither for e-ink",
+                "display",
+                reencodes && options.eink_dither,
+                false,
+                PipelineCostClass::Experimental,
                 PipelineStepEffects {
                     pixels: true,
                     passthrough: true,
@@ -260,11 +310,18 @@ fn step(
     }
 }
 
-fn encode_label(options: &ConvertOptions) -> &'static str {
+fn encode_label(options: &ConvertOptions) -> String {
     match options.image_format {
-        ImageFormat::Avif => "Encode AVIF",
-        ImageFormat::Webp => "Encode WebP",
-        ImageFormat::Original => "Keep original files",
+        ImageFormat::Avif => format!(
+            "Encode AVIF ({})",
+            match options.quality_profile {
+                QualityProfile::High => "high detail",
+                QualityProfile::Balanced => "balanced",
+                QualityProfile::Compact => "compact",
+            }
+        ),
+        ImageFormat::Webp => "Encode WebP".into(),
+        ImageFormat::Original => "Keep original files".into(),
     }
 }
 

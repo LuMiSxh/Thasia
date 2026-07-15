@@ -4,6 +4,7 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { STEPS } from '$lib/wizard/steps';
     import { page } from '$app/state';
+    import { resolve } from '$app/paths';
     import { fade } from 'svelte/transition';
     import {
         IconHome,
@@ -32,29 +33,27 @@
         }))
     );
 
-    let navLinks = $derived(
-        [
-            { href: '/', label: 'Home', icon: IconHome, match: (p: string) => p === '/' },
-            {
-                href: '/convert',
-                label: 'Convert',
-                icon: IconFileSignal,
-                match: (p: string) => p.startsWith('/convert'),
-            },
-            {
-                href: '/discover',
-                label: 'Discover',
-                icon: IconSearch,
-                match: (p: string) => p.startsWith('/discover'),
-            },
-            {
-                href: '/settings',
-                label: 'Settings',
-                icon: IconSettings,
-                match: (p: string) => p.startsWith('/settings'),
-            },
-        ].filter((link) => link !== null)
-    );
+    const navLinks = [
+        { href: '/', label: 'Home', icon: IconHome, match: (p: string) => p === '/' },
+        {
+            href: '/convert',
+            label: 'Convert',
+            icon: IconFileSignal,
+            match: (p: string) => p.startsWith('/convert'),
+        },
+        {
+            href: '/discover',
+            label: 'Discover',
+            icon: IconSearch,
+            match: (p: string) => p.startsWith('/discover'),
+        },
+        {
+            href: '/settings',
+            label: 'Settings',
+            icon: IconSettings,
+            match: (p: string) => p.startsWith('/settings'),
+        },
+    ] as const;
 
     function handleStepClick(id: string, status: string) {
         if (status === 'done') {
@@ -81,7 +80,7 @@
     <nav class="flex min-w-0 flex-1 flex-col overflow-hidden py-3" aria-label="Primary">
         <div class="flex h-11 flex-shrink-0 items-center px-2">
             <a
-                href="/"
+                href={resolve('/')}
                 onclick={handleNavClick}
                 aria-disabled={locked}
                 tabindex={locked ? -1 : 0}
@@ -119,7 +118,7 @@
                             {@const active = link.match(page.url.pathname)}
                             {@const Icon = link.icon}
                             <a
-                                href={link.href}
+                                href={resolve(link.href)}
                                 onclick={handleNavClick}
                                 aria-label={link.label}
                                 aria-current={active ? 'page' : undefined}

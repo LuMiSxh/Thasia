@@ -64,7 +64,11 @@
     onDestroy(() => unlisteners.forEach((unlisten) => unlisten()));
 
     async function refresh() {
-        settings = await loadDiscoverySettings();
+        try {
+            settings = await loadDiscoverySettings();
+        } catch (loadError) {
+            error = formatAppError(loadError);
+        }
         // suwayomiInstalledInfo and suwayomiStatus are independent — run in parallel.
         const [, statusResult] = await Promise.all([refreshInstalled(), commands.suwayomiStatus()]);
         if (installed && busy !== 'install') {
@@ -81,7 +85,16 @@
 
     async function persist(next: DiscoverySettings) {
         settings = next;
-        await saveDiscoverySettings(next);
+        try {
+            await saveDiscoverySettings(next);
+        } catch (saveError) {
+            error = formatAppError(saveError);
+            try {
+                settings = await loadDiscoverySettings();
+            } catch {
+                // Keep the draft visible when the current settings cannot be reloaded.
+            }
+        }
     }
 
     async function run(
@@ -132,14 +145,14 @@
         await persist({ ...settings, autoStart });
     }
 
-    async function updateRepo(index: number, value: string) {
+    function updateRepo(index: number, value: string) {
         const extensionRepos = [...repoList()];
         extensionRepos[index] = value;
-        await persist({ ...settings, extensionRepos });
+        settings = { ...settings, extensionRepos };
     }
 
-    async function addRepo() {
-        await persist({ ...settings, extensionRepos: [...repoList(), ''] });
+    function addRepo() {
+        settings = { ...settings, extensionRepos: [...repoList(), ''] };
     }
 
     async function removeRepo(index: number) {
@@ -346,6 +359,10 @@
                                     placeholder="https://raw.githubusercontent.com/user/repo/index.min.json"
                                     value={repo}
                                     oninput={(event) => updateRepo(i, event.currentTarget.value)}
+                                    onblur={() => persist(settings)}
+                                    onkeydown={(event) => {
+                                        if (event.key === 'Enter') event.currentTarget.blur();
+                                    }}
                                 />
                                 <button
                                     onclick={() => removeRepo(i)}

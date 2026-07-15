@@ -2,6 +2,7 @@ pub mod error;
 pub mod local;
 pub mod prelude;
 pub mod suwayomi;
+mod transaction;
 
 pub use error::{Result, SourceError};
 pub use local::LocalSource;
@@ -17,12 +18,8 @@ pub enum FetchedImage {
 }
 
 impl FetchedImage {
-    pub fn len(&self) -> usize {
+    pub fn byte_len(&self) -> usize {
         self.as_ref().len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.as_ref().is_empty()
     }
 
     pub fn into_vec(self) -> Vec<u8> {

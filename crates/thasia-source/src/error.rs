@@ -15,6 +15,8 @@ pub enum SourceError {
     Json(#[from] serde_json::Error),
     #[error("ZIP error: {0}")]
     Zip(#[from] zip::result::ZipError),
+    #[error("Directory traversal failed: {0}")]
+    WalkDir(#[from] walkdir::Error),
     #[error("Archive error: {0}")]
     Archive(String),
     #[error("Suwayomi error: {0}")]

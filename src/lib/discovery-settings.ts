@@ -12,7 +12,7 @@ export const DEFAULT_DISCOVERY_SETTINGS: DiscoverySettings = {
 
 export async function loadDiscoverySettings(): Promise<DiscoverySettings> {
     const result = await commands.getDiscoverySettings();
-    if (result.status === 'error') return { ...DEFAULT_DISCOVERY_SETTINGS };
+    if (result.status === 'error') throw new Error(formatAppError(result.error));
     return { ...DEFAULT_DISCOVERY_SETTINGS, ...result.data };
 }
 

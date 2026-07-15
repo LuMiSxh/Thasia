@@ -29,12 +29,15 @@ pub fn init() -> Option<WorkerGuard> {
         return None;
     }
 
-    let Some(log_dir) = log_dir() else {
-        tracing_subscriber::registry()
-            .with(filter)
-            .with(fmt::layer().with_writer(std::io::stderr).with_ansi(false))
-            .init();
-        return None;
+    let log_dir = match log_dir() {
+        Some(log_dir) => log_dir,
+        None => {
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(fmt::layer().with_writer(std::io::stderr).with_ansi(false))
+                .init();
+            return None;
+        }
     };
 
     if std::fs::create_dir_all(&log_dir).is_err() {

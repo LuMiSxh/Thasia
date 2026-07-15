@@ -4,6 +4,7 @@ use crate::events::{
     SuwayomiInstallProgressEvent, SuwayomiStateChangedEvent,
 };
 use crate::state::{ConvState, DiscoverySettings, DiscoveryState};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -12,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
+use thasia_core::sanitize_filename_component;
 use thasia_source::LocalSource;
 use thasia_source::suwayomi::{
     ChapterMeta, ExtensionInfo, InstalledInfo, RuntimeState, SearchPage, SourceInfo,
@@ -32,15 +34,53 @@ pub async fn get_discovery_settings(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_discovery_settings(
-    settings: DiscoverySettings,
+    mut settings: DiscoverySettings,
     state: State<'_, DiscoveryState>,
 ) -> CommandResult<()> {
+    settings.extension_repos = validate_extension_repos(settings.extension_repos)?;
+    settings.download_dir = settings
+        .download_dir
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty());
     {
         let mut current = state.settings.write().await;
+        settings.installed_version = current.installed_version.clone();
+        settings.last_update_check = current.last_update_check.clone();
+        if settings.installed_version.is_none() {
+            settings.enabled = false;
+        }
         *current = settings.clone();
     }
     state.persist_settings(&settings).await?;
     Ok(())
+}
+
+fn validate_extension_repos(repositories: Vec<String>) -> CommandResult<Vec<String>> {
+    if repositories.len() > 20 {
+        return Err(AppError::Message {
+            message: "At most 20 extension repositories can be configured".into(),
+        });
+    }
+
+    let mut normalized = Vec::with_capacity(repositories.len());
+    for repository in repositories {
+        let repository = repository.trim();
+        if repository.is_empty() {
+            continue;
+        }
+        let parsed = url::Url::parse(repository).map_err(|_| AppError::Message {
+            message: format!("Invalid extension repository URL: {repository}"),
+        })?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(AppError::Message {
+                message: format!("Extension repository must use HTTP or HTTPS: {repository}"),
+            });
+        }
+        if !normalized.iter().any(|existing| existing == repository) {
+            normalized.push(repository.to_string());
+        }
+    }
+    Ok(normalized)
 }
 
 #[tauri::command]
@@ -278,6 +318,19 @@ pub async fn download_series(
     conv_state: State<'_, RwLock<ConvState>>,
     app: AppHandle,
 ) -> CommandResult<()> {
+    if chapters.is_empty() {
+        return Err(AppError::Message {
+            message: "Select at least one chapter to download.".to_string(),
+        });
+    }
+    for chapter in &chapters {
+        if !chapter.chapter_number.is_finite() || chapter.chapter_number < 0.0 {
+            return Err(AppError::Message {
+                message: format!("Chapter {} has an invalid chapter number.", chapter.name),
+            });
+        }
+    }
+
     let client = client(&state).await?;
     let manga = client.manga(manga_id).await?;
     let total = chapters.len() as u32;
@@ -370,12 +423,26 @@ async fn download_chapter_pages(
     let total = chapters.len() as u32;
     let semaphore = Arc::new(Semaphore::new(4));
     let mut tasks = JoinSet::new();
+    let mut chapter_directories = HashSet::with_capacity(chapters.len());
+
+    for chapter in chapters {
+        let volume = chapter.volume_number.unwrap_or(1).max(1);
+        let directory = hakuneko_dir_name(volume, chapter.chapter_number);
+        if !chapter_directories.insert(directory) {
+            return Err(AppError::Message {
+                message: format!(
+                    "Multiple selected chapters map to volume {} chapter {}. Select one release for that chapter.",
+                    volume, chapter.chapter_number
+                ),
+            });
+        }
+    }
 
     for (index, chapter) in chapters.iter().cloned().enumerate() {
         let client = client.clone();
         let semaphore = semaphore.clone();
         let chapter_dest = destination.join(hakuneko_dir_name(
-            chapter.volume_number.unwrap_or(1),
+            chapter.volume_number.unwrap_or(1).max(1),
             chapter.chapter_number,
         ));
         tasks.spawn(async move {
@@ -414,8 +481,9 @@ async fn download_chapter_pages(
                 .emit(app);
             }
             result = tasks.join_next() => {
-                let Some(result) = result else {
-                    break;
+                let result = match result {
+                    Some(result) => result,
+                    None => break,
                 };
                 if cancel.load(Ordering::SeqCst) {
                     tasks.abort_all();
@@ -549,21 +617,5 @@ fn hakuneko_dir_name(vol: u32, ch: f32) -> String {
 }
 
 fn sanitize_file_name(value: &str) -> String {
-    let cleaned = value
-        .chars()
-        .map(|ch| match ch {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            ch if ch.is_control() => '_',
-            ch => ch,
-        })
-        .collect::<String>()
-        .trim()
-        .trim_matches('.')
-        .to_string();
-
-    if cleaned.is_empty() {
-        "download".to_string()
-    } else {
-        cleaned
-    }
+    sanitize_filename_component(value).unwrap_or_else(|_| "download".to_string())
 }

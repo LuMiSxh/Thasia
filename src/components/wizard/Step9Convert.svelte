@@ -3,9 +3,16 @@
     import { wizard } from '$lib/wizard/state.svelte';
     import { formatAppError } from '$lib/errors';
     import { buildConvertOptions, buildVolumeEdits } from '$lib/wizard/payload';
-    import { commands, events, type ConversionOutput } from '$types/bindings';
+    import {
+        commands,
+        events,
+        type ConversionOutput,
+        type ConversionSummary,
+        type VolumeStatus,
+    } from '$types/bindings';
     import { goto } from '$app/navigation';
-    import { Alert, Button, ProgressBar } from 'anasthasia';
+    import { resolve } from '$app/paths';
+    import { Alert, Badge, Button, Card, Panel, ProgressBar } from 'anasthasia';
     import { registerShortcuts } from '$lib/keyhint.svelte';
     import { SvelteMap } from 'svelte/reactivity';
     import {
@@ -14,6 +21,7 @@
         IconX,
         IconRefresh,
         IconPlayerStop,
+        IconFolderOpen,
     } from '@tabler/icons-svelte';
     import WizardStep from './WizardStep.svelte';
 
@@ -23,8 +31,8 @@
         name: string;
         current: number;
         total: number;
-        done: boolean;
-        success?: boolean;
+        result?: VolumeStatus;
+        error?: string;
         elapsedSecs: number;
         pagesPerSec: number;
         estimatedRemainingSecs: number | null;
@@ -34,15 +42,19 @@
         encodedPages: number;
     };
 
-    let status = $state<'idle' | 'converting' | 'done' | 'error'>('idle');
+    let status = $state<'idle' | 'converting' | 'done' | 'partial' | 'cancelled' | 'error'>('idle');
     let volumeMap = new SvelteMap<number, VolumeProgress>();
     let errorMessage = $state('');
+    let cancelError = $state('');
+    let openError = $state('');
     let elapsed = $state(0);
     let liveElapsed = $state(0);
     let startedAt = 0;
     let timer: ReturnType<typeof setInterval> | undefined;
     let resultStats = $state<{
         totalPages: number;
+        successful: number;
+        failed: number;
         inputBytes: number;
         outputBytes: number;
         passthroughPages: number;
@@ -64,7 +76,6 @@
                     name: e.payload.volume_name,
                     current: 0,
                     total: 0,
-                    done: false,
                     elapsedSecs: 0,
                     pagesPerSec: 0,
                     estimatedRemainingSecs: null,
@@ -100,29 +111,10 @@
                 if (existing) {
                     volumeMap.set(e.payload.volume_num, {
                         ...existing,
-                        done: true,
-                        success: e.payload.success,
+                        result: e.payload.status,
+                        error: e.payload.error ?? undefined,
                     });
                 }
-            })
-        );
-        unlisteners.push(
-            await events.conversionCompleteEvent.listen((e) => {
-                elapsed = e.payload.duration_secs;
-                liveElapsed = e.payload.duration_secs;
-                resultStats = {
-                    totalPages: e.payload.total_pages,
-                    inputBytes: e.payload.input_bytes,
-                    outputBytes: e.payload.output_bytes,
-                    passthroughPages: e.payload.passthrough_pages,
-                    encodedPages: e.payload.encoded_pages,
-                    fetchMs: e.payload.fetch_ms,
-                    decodeMs: e.payload.decode_ms,
-                    transformMs: e.payload.transform_ms,
-                    encodeMs: e.payload.encode_ms,
-                    outputs: e.payload.outputs,
-                };
-                status = 'done';
             })
         );
 
@@ -130,7 +122,7 @@
             [
                 'enter',
                 () => {
-                    if (status === 'done') startOver();
+                    if (status === 'done' || status === 'partial') startOver();
                     return true;
                 },
             ],
@@ -150,6 +142,8 @@
             if (result.status === 'error') {
                 status = 'error';
                 errorMessage = formatAppError(result.error);
+            } else {
+                applySummary(result.data);
             }
         } catch (e) {
             status = 'error';
@@ -170,20 +164,66 @@
         wizard.converting = false;
     });
 
+    function applySummary(summary: ConversionSummary) {
+        elapsed = summary.duration_secs;
+        liveElapsed = summary.duration_secs;
+        resultStats = {
+            totalPages: summary.total_pages,
+            successful: summary.successful,
+            failed: summary.failed,
+            inputBytes: summary.input_bytes,
+            outputBytes: summary.output_bytes,
+            passthroughPages: summary.passthrough_pages,
+            encodedPages: summary.encoded_pages,
+            fetchMs: summary.fetch_ms,
+            decodeMs: summary.decode_ms,
+            transformMs: summary.transform_ms,
+            encodeMs: summary.encode_ms,
+            outputs: summary.outputs,
+        };
+        status =
+            summary.status === 'cancelled'
+                ? 'cancelled'
+                : summary.status === 'completed_with_failures'
+                  ? 'partial'
+                  : 'done';
+    }
+
     function startOver() {
         wizard.reset();
-        goto('/');
+        goto(resolve('/'));
+    }
+
+    async function openOutput() {
+        openError = '';
+        const result = await commands.openLastOutput();
+        if (result.status === 'error') openError = formatAppError(result.error);
     }
 
     let cancelling = $state(false);
     async function cancel() {
         if (cancelling) return;
         cancelling = true;
-        await commands.cancelConversion().catch(() => {});
+        cancelError = '';
+        try {
+            const result = await commands.cancelConversion();
+            if (result.status === 'error') {
+                cancelError = formatAppError(result.error);
+                cancelling = false;
+            }
+        } catch (error) {
+            cancelError = formatAppError(error);
+            cancelling = false;
+        }
     }
 
-    let doneCount = $derived([...volumeMap.values()].filter((v) => v.done && v.success).length);
-    let failedCount = $derived([...volumeMap.values()].filter((v) => v.done && !v.success).length);
+    let doneCount = $derived(
+        resultStats?.successful ??
+            [...volumeMap.values()].filter((v) => v.result === 'completed').length
+    );
+    let failedCount = $derived(
+        resultStats?.failed ?? [...volumeMap.values()].filter((v) => v.result === 'failed').length
+    );
     let currentPages = $derived([...volumeMap.values()].reduce((acc, v) => acc + v.current, 0));
     let totalPages = $derived([...volumeMap.values()].reduce((acc, v) => acc + v.total, 0));
     let pagesPerSec = $derived(currentPages / Math.max(liveElapsed, 0.001));
@@ -196,19 +236,31 @@
     let title = $derived(
         status === 'done'
             ? 'Conversion complete'
-            : status === 'error'
-              ? 'Conversion failed'
-              : 'Converting…'
+            : status === 'partial'
+              ? 'Conversion finished with errors'
+              : status === 'cancelled'
+                ? 'Conversion cancelled'
+                : status === 'error'
+                  ? 'Conversion failed'
+                  : 'Converting…'
     );
     let description = $derived(
         status === 'done'
-            ? `${doneCount} volume${doneCount !== 1 ? 's' : ''} written in ${elapsed.toFixed(1)}s${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
-            : status === 'error'
-              ? 'An error occurred during conversion'
-              : 'Processing pages and packaging output…'
+            ? `${doneCount} volume${doneCount !== 1 ? 's' : ''} written in ${elapsed.toFixed(1)}s`
+            : status === 'partial'
+              ? `${doneCount} written · ${failedCount} failed · ${elapsed.toFixed(1)}s`
+              : status === 'cancelled'
+                ? doneCount > 0
+                    ? `Stopped after writing ${doneCount} volume${doneCount !== 1 ? 's' : ''}`
+                    : 'No output was committed'
+                : status === 'error'
+                  ? 'An error occurred during conversion'
+                  : 'Processing pages and packaging output…'
     );
     let extraHints = $derived(
-        status === 'done' ? ([['enter', 'Start over']] as [string, string][]) : []
+        status === 'done' || status === 'partial'
+            ? ([['enter', 'Start over']] as [string, string][])
+            : []
     );
 
     function formatDuration(seconds: number | null | undefined) {
@@ -238,98 +290,122 @@
 </script>
 
 <WizardStep {title} {description} {extraHints} showFooter>
-    {#if status === 'converting' || status === 'done'}
+    {#if status === 'converting' || status === 'done' || status === 'partial' || status === 'cancelled'}
         <div class="grid gap-2 sm:grid-cols-4">
-            <div class="rounded-lg border border-anasthasia-border bg-anasthasia-surface px-3 py-2">
+            <Card class="px-3 py-2">
                 <p class="text-xs text-anasthasia-muted">Elapsed</p>
                 <p class="text-sm font-semibold">{formatDuration(liveElapsed || elapsed)}</p>
-            </div>
-            <div class="rounded-lg border border-anasthasia-border bg-anasthasia-surface px-3 py-2">
+            </Card>
+            <Card class="px-3 py-2">
                 <p class="text-xs text-anasthasia-muted">Remaining</p>
                 <p class="text-sm font-semibold">
                     {status === 'converting' ? formatDuration(remainingSecs) : '—'}
                 </p>
-            </div>
-            <div class="rounded-lg border border-anasthasia-border bg-anasthasia-surface px-3 py-2">
+            </Card>
+            <Card class="px-3 py-2">
                 <p class="text-xs text-anasthasia-muted">Progress</p>
                 <p class="text-sm font-semibold">{currentPages}/{totalPages || currentPages}</p>
-            </div>
-            <div class="rounded-lg border border-anasthasia-border bg-anasthasia-surface px-3 py-2">
+            </Card>
+            <Card class="px-3 py-2">
                 <p class="text-xs text-anasthasia-muted">Speed</p>
                 <p class="text-sm font-semibold">{formatRate(pagesPerSec)}</p>
-            </div>
+            </Card>
         </div>
     {/if}
 
     {#if volumeMap.size > 0}
-        <div
-            class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface"
+        <Panel
+            label="Volumes"
+            title={`${doneCount + failedCount} of ${volumeMap.size} finished`}
+            headingLevel={3}
+            animate={false}
         >
-            {#each [...volumeMap.entries()] as [_num, vol], i (_num)}
-                <div
-                    class="flex flex-col gap-2 px-4 py-3 {i < volumeMap.size - 1
-                        ? 'border-b border-anasthasia-border'
-                        : ''}"
-                >
-                    <div class="flex items-center justify-between">
-                        <span class="text-sm font-medium">{vol.name}</span>
-                        <span
-                            class="inline-flex items-center gap-1 text-xs {vol.done && vol.success
-                                ? 'text-emerald-500'
-                                : vol.done
-                                  ? 'text-red-400'
-                                  : 'text-anasthasia-muted'}"
-                        >
-                            {#if vol.done && vol.success}
-                                <IconCheck size={12} /> Done
-                            {:else if vol.done}
-                                <IconX size={12} /> Failed
-                            {:else}
-                                {vol.current}/{vol.total}
-                            {/if}
-                        </span>
-                    </div>
-                    <ProgressBar
-                        label={`${vol.name} conversion progress`}
-                        value={vol.total ? vol.current / vol.total : 0}
-                        variant={vol.done ? (vol.success ? 'success' : 'danger') : 'accent'}
-                        class="h-1.5"
-                    />
-                    {#if vol.current > 0 && !vol.done}
-                        <div class="flex justify-between text-xs text-anasthasia-muted">
-                            <span>{formatRate(vol.pagesPerSec)}</span>
-                            <span>ETA {formatDuration(vol.estimatedRemainingSecs)}</span>
+            <div class="divide-y divide-anasthasia-border">
+                {#each [...volumeMap.entries()] as [_num, vol], i (_num)}
+                    <div
+                        class="flex flex-col gap-2 {i === 0
+                            ? 'pb-3'
+                            : i === volumeMap.size - 1
+                              ? 'pt-3'
+                              : 'py-3'}"
+                    >
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">{vol.name}</span>
+                            <Badge
+                                variant={vol.result === 'completed'
+                                    ? 'success'
+                                    : vol.result === 'failed'
+                                      ? 'danger'
+                                      : vol.result === 'cancelled'
+                                        ? 'warning'
+                                        : 'default'}
+                            >
+                                {#if vol.result === 'completed'}
+                                    <IconCheck size={12} /> Done
+                                {:else if vol.result === 'failed'}
+                                    <IconX size={12} /> Failed
+                                {:else if vol.result === 'cancelled'}
+                                    <IconPlayerStop size={12} /> Cancelled
+                                {:else}
+                                    {vol.current}/{vol.total}
+                                {/if}
+                            </Badge>
                         </div>
-                    {/if}
-                </div>
-            {/each}
-        </div>
+                        <ProgressBar
+                            label={`${vol.name} conversion progress`}
+                            value={vol.total ? vol.current / vol.total : 0}
+                            variant={vol.result === 'completed'
+                                ? 'success'
+                                : vol.result === 'failed'
+                                  ? 'danger'
+                                  : 'accent'}
+                            class="h-1.5"
+                        />
+                        {#if vol.current > 0 && !vol.result}
+                            <div class="flex justify-between text-xs text-anasthasia-muted">
+                                <span>{formatRate(vol.pagesPerSec)}</span>
+                                <span>ETA {formatDuration(vol.estimatedRemainingSecs)}</span>
+                            </div>
+                        {/if}
+                        {#if vol.error}
+                            <p class="text-xs text-red-400">{vol.error}</p>
+                        {/if}
+                    </div>
+                {/each}
+            </div>
+        </Panel>
     {/if}
 
-    {#if status === 'done' && resultStats}
-        <div
-            class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface"
+    {#if resultStats && resultStats.outputs.length > 0}
+        <Panel
+            label="Output"
+            title={`${resultStats.outputs.length} volume${resultStats.outputs.length === 1 ? '' : 's'} written`}
+            headingLevel={3}
+            animate={false}
         >
-            <div class="grid gap-2 border-b border-anasthasia-border p-3 sm:grid-cols-3">
-                <div class="rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 py-2">
+            <div class="grid gap-2 sm:grid-cols-3">
+                <Card class="bg-anasthasia-bg px-3 py-2">
                     <p class="text-xs text-anasthasia-muted">Input</p>
                     <p class="text-sm font-semibold">{formatBytes(resultStats.inputBytes)}</p>
-                </div>
-                <div class="rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 py-2">
+                </Card>
+                <Card class="bg-anasthasia-bg px-3 py-2">
                     <p class="text-xs text-anasthasia-muted">Encoded</p>
                     <p class="text-sm font-semibold">{formatBytes(resultStats.outputBytes)}</p>
-                </div>
-                <div class="rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 py-2">
+                </Card>
+                <Card class="bg-anasthasia-bg px-3 py-2">
                     <p class="text-xs text-anasthasia-muted">Pages</p>
                     <p class="text-sm font-semibold">
-                        {resultStats.totalPages} total · {resultStats.encodedPages} encoded · {resultStats.passthroughPages}
-                        passthrough
+                        {resultStats.totalPages} total
                     </p>
-                </div>
+                    <div class="mt-1 flex flex-wrap gap-1">
+                        <Badge>{resultStats.encodedPages} encoded</Badge>
+                        <Badge>{resultStats.passthroughPages} passthrough</Badge>
+                    </div>
+                </Card>
             </div>
-            <div class="divide-y divide-anasthasia-border">
+            <div class="mt-3 divide-y divide-anasthasia-border border-t border-anasthasia-border">
                 {#each resultStats.outputs as output (output.volume_num)}
-                    <div class="flex min-w-0 items-center gap-3 px-4 py-3">
+                    <div class="flex min-w-0 items-center gap-3 py-3">
                         <span class="w-24 flex-shrink-0 truncate text-sm font-medium">
                             {output.volume_name}
                         </span>
@@ -342,7 +418,26 @@
                     </div>
                 {/each}
             </div>
-        </div>
+        </Panel>
+    {/if}
+
+    {#if status === 'partial'}
+        <Alert variant="warning" title="Some volumes failed">
+            Completed volumes were kept. Review the failed volume above, then go back to adjust and
+            retry.
+        </Alert>
+    {:else if status === 'cancelled'}
+        <Alert variant="warning" title="Stopped safely">
+            Finished volumes were kept; the in-progress volume was discarded.
+        </Alert>
+    {/if}
+
+    {#if openError}
+        <Alert variant="danger" title="Could not open output">{openError}</Alert>
+    {/if}
+
+    {#if cancelError}
+        <Alert variant="danger" title="Could not stop conversion">{cancelError}</Alert>
     {/if}
 
     {#if status === 'error'}
@@ -361,9 +456,17 @@
                 >
                     <IconPlayerStop size={15} /> Cancel
                 </Button>
-            {:else if status === 'error'}
+            {:else if status === 'error' || status === 'cancelled'}
                 <Button onclick={onBack}><IconArrowLeft size={15} /> Back</Button>
-            {:else if status === 'done'}
+                {#if resultStats && resultStats.outputs.length > 0}
+                    <Button onclick={openOutput} class="ml-auto">
+                        <IconFolderOpen size={15} /> Open output
+                    </Button>
+                {/if}
+            {:else if status === 'done' || status === 'partial'}
+                <Button onclick={openOutput} disabled={!resultStats?.outputs.length}>
+                    <IconFolderOpen size={15} /> Open output
+                </Button>
                 <Button variant="primary" onclick={startOver}>
                     <IconRefresh size={15} /> Start over
                 </Button>

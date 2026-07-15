@@ -8,6 +8,7 @@ use thasia_core::{
     models::{ColorEnhanceMode, Direction, ImageFormat, OutputFormat, ParsedImage, SharpenMode},
     prelude::ThasiaError,
 };
+use thasia_processor::TransformOptions;
 use thasia_source::{
     SourceError,
     suwayomi::{SuwayomiClient, SuwayomiInstaller, SuwayomiManager},
@@ -32,6 +33,8 @@ pub struct ConvState {
     /// Cooperative cancellation flag — set by `cancel_conversion`, polled
     /// between volumes (and at safe checkpoints) by `convert`.
     pub cancel: Arc<AtomicBool>,
+    /// Output directory from the most recent conversion that wrote a volume.
+    pub last_output_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -80,6 +83,8 @@ pub enum StateError {
     Core(#[from] ThasiaError),
     #[error(transparent)]
     Source(#[from] SourceError),
+    #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
 }
 
 impl DiscoveryState {
@@ -105,8 +110,23 @@ impl DiscoveryState {
         if let Some(parent) = self.settings_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        tokio::fs::write(&self.settings_path, json).await?;
-        Ok(())
+        let path = self.settings_path.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), StateError> {
+            use std::io::Write;
+
+            let parent = path.parent().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "discovery settings path has no parent",
+                )
+            })?;
+            let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+            staged.write_all(json.as_bytes())?;
+            staged.as_file_mut().sync_all()?;
+            staged.persist(path).map_err(|error| error.error)?;
+            Ok(())
+        })
+        .await?
     }
 
     pub async fn refresh_installed_version(&self) -> Result<DiscoverySettings, StateError> {
@@ -131,10 +151,20 @@ impl DiscoveryState {
 }
 
 fn load_discovery_settings_file(path: &std::path::Path) -> DiscoverySettings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<DiscoverySettings>(&raw).ok())
-        .unwrap_or_default()
+    match std::fs::read_to_string(path) {
+        Ok(raw) => match serde_json::from_str(&raw) {
+            Ok(settings) => settings,
+            Err(error) => {
+                tracing::warn!(%error, path = %path.display(), "ignoring invalid discovery settings");
+                DiscoverySettings::default()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => DiscoverySettings::default(),
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "could not read discovery settings");
+            DiscoverySettings::default()
+        }
+    }
 }
 
 fn default_extension_repos() -> Vec<String> {
@@ -189,6 +219,8 @@ pub struct ConvertOptions {
     pub output_name: String,
     pub create_directory: bool,
     pub image_format: ImageFormat,
+    #[serde(default)]
+    pub quality_profile: thasia_core::QualityProfile,
     pub max_width: Option<u32>,
     pub force_reencode: bool,
     pub clean_tones: bool,
@@ -211,6 +243,23 @@ pub struct ConvertOptions {
     pub bundle: BundleMode,
     pub volume_separator: String,
     pub hide_single_volume: bool,
+}
+
+impl ConvertOptions {
+    pub(crate) fn transform_options(&self) -> TransformOptions {
+        TransformOptions {
+            max_width: self.max_width,
+            clean_tones: self.clean_tones,
+            color_enhance: self.color_enhance,
+            sharpen: self.sharpen,
+            direction: self.direction,
+            auto_crop: self.auto_crop,
+            crop_padding: self.crop_padding,
+            moire_reduction: self.moire_reduction,
+            eink_dither: self.eink_dither,
+            split_double_page: self.split_double_page,
+        }
+    }
 }
 
 /// Metadata for a single scanned page — sent to JS. No image bytes.

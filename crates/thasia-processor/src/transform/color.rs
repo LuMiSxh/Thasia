@@ -11,19 +11,21 @@ pub(super) fn normalize_color(img: &mut DynamicImage) {
 }
 
 pub(super) fn drop_opaque_alpha(img: &mut DynamicImage) {
-    let Some(rgb) = ({
-        let Some(rgba) = img.as_rgba8() else { return };
-        if !rgba.as_raw().chunks_exact(4).all(|px| px[3] == 255) {
-            return;
-        }
-        let (width, height) = rgba.dimensions();
-        let mut raw = Vec::with_capacity(rgba.as_raw().len() / 4 * 3);
-        for px in rgba.as_raw().chunks_exact(4) {
-            raw.extend_from_slice(&px[..3]);
-        }
-        image::RgbImage::from_raw(width, height, raw)
-    }) else {
+    let rgba = match img.as_rgba8() {
+        Some(rgba) => rgba,
+        None => return,
+    };
+    if !rgba.as_raw().chunks_exact(4).all(|px| px[3] == 255) {
         return;
+    }
+    let (width, height) = rgba.dimensions();
+    let mut raw = Vec::with_capacity(rgba.as_raw().len() / 4 * 3);
+    for px in rgba.as_raw().chunks_exact(4) {
+        raw.extend_from_slice(&px[..3]);
+    }
+    let rgb = match image::RgbImage::from_raw(width, height, raw) {
+        Some(rgb) => rgb,
+        None => return,
     };
     *img = DynamicImage::ImageRgb8(rgb);
 }

@@ -110,20 +110,27 @@ pub(crate) async fn convert_volume(
     let output_path = pkg.output_path().ok_or(ConvertError::MissingOutputPath)?;
 
     let mut pending = BTreeMap::new();
-    let mut next_page = 0u32;
+    let mut next_source = 0u32;
+    let mut next_output_page = 0u32;
     let mut current = 0u32;
     while let Some(result) = rx_processed.recv().await {
         if cancel.load(Ordering::SeqCst) {
             return Err(ConvertError::Cancelled);
         }
-        let img = result?;
+        let batch = result?;
         current += 1;
-        stats.add_image(&img);
+        for image in &batch.images {
+            stats.add_image(image);
+        }
         emit_image_progress(events, vol_num, current, total, started.elapsed(), &stats);
-        pending.insert(page_index(&img), img);
-        while let Some(img) = pending.remove(&next_page) {
-            pkg.add_page(img).await?;
-            next_page += 1;
+        pending.insert(batch.source_index, batch.images);
+        while let Some(images) = pending.remove(&next_source) {
+            for mut image in images {
+                image.parsed_data.page_number = next_output_page as f32;
+                pkg.add_page(image).await?;
+                next_output_page += 1;
+            }
+            next_source += 1;
         }
     }
     if cancel.load(Ordering::SeqCst) {
@@ -135,9 +142,6 @@ pub(crate) async fn convert_volume(
             expected: total,
             actual: current,
         });
-    }
-    for (_, img) in pending {
-        pkg.add_page(img).await?;
     }
 
     pkg.finalize().await?;
@@ -200,8 +204,4 @@ fn estimated_remaining(elapsed: Duration, current: u32, total: u32) -> Option<f6
     }
     let pages_per_sec = current as f64 / elapsed.as_secs_f64().max(0.001);
     Some((total - current) as f64 / pages_per_sec)
-}
-
-fn page_index(img: &ProcessedImage) -> u32 {
-    img.parsed_data.page_number as u32
 }

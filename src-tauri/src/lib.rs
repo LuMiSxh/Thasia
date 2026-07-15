@@ -22,6 +22,7 @@ fn make_specta_builder() -> SpectaBuilder<tauri::Wry> {
             commands::scan::scan_current_source,
             commands::convert::build_pipeline_plan,
             commands::convert::convert,
+            commands::convert::open_last_output,
             commands::cancel::cancel_conversion,
             commands::discovery::get_discovery_settings,
             commands::discovery::set_discovery_settings,
@@ -48,7 +49,6 @@ fn make_specta_builder() -> SpectaBuilder<tauri::Wry> {
             events::VolumeStartEvent,
             events::ImageProgressEvent,
             events::VolumeCompleteEvent,
-            events::ConversionCompleteEvent,
             events::SuwayomiStateChangedEvent,
             events::SuwayomiInstallProgressEvent,
             events::DownloadStartEvent,
@@ -57,7 +57,7 @@ fn make_specta_builder() -> SpectaBuilder<tauri::Wry> {
         ])
 }
 
-pub fn run() {
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing before anything else so early errors are captured.
     // Dev builds log to stderr; release builds log to <app_data>/com.thasia/logs/thasia.log.
     // The guard binding keeps the non-blocking writer's worker thread alive
@@ -69,12 +69,12 @@ pub fn run() {
     #[cfg(debug_assertions)]
     specta_builder
         .export(Typescript::default(), "../src/types/bindings.ts")
-        .expect("Failed to export TypeScript bindings");
+        .map_err(Box::<dyn std::error::Error>::from)?;
 
     let invoke_handler = specta_builder.invoke_handler();
     let builder_for_setup = specta_builder;
 
-    Builder::default()
+    let app = Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -152,19 +152,20 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            if let RunEvent::ExitRequested { .. } = event
-                && let Some(discovery) = app.try_state::<state::DiscoveryState>()
-            {
-                let manager = discovery.manager.clone();
-                tauri::async_runtime::block_on(async {
-                    commands::discovery::stop_monitor(&discovery).await;
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), manager.stop())
-                        .await;
-                });
-            }
-        });
+        .map_err(Box::<dyn std::error::Error>::from)?;
+    app.run(|app, event| {
+        if let RunEvent::ExitRequested { .. } = event
+            && let Some(discovery) = app.try_state::<state::DiscoveryState>()
+        {
+            let manager = discovery.manager.clone();
+            tauri::async_runtime::block_on(async {
+                commands::discovery::stop_monitor(&discovery).await;
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(3), manager.stop()).await;
+            });
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]

@@ -7,10 +7,17 @@ import Step7PageEditor from '$components/wizard/Step7PageEditor.svelte';
 import Step8Review from '$components/wizard/Step8Review.svelte';
 import Step9Convert from '$components/wizard/Step9Convert.svelte';
 
+type WizardStepProps = {
+    onNext: () => void;
+    onBack: () => void;
+    nextDisabled?: boolean;
+    backDisabled?: boolean;
+};
+
 export type WizardStep = {
     id: string;
     label: string;
-    component: Component<any>;
+    component: Component<WizardStepProps>;
     condition?: (w: InstanceType<typeof WizardStore>) => boolean;
     /** Step registers its own shift+arrowright handler — host should NOT bind a default one. */
     selfManagedNext?: boolean;

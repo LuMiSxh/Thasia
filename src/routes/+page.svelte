@@ -14,6 +14,7 @@
     import { Kbd } from 'anasthasia/keyboard';
     import { commands, type RuntimeState } from '$types/bindings';
     import pfpUrl from '$assets/pfp.avif';
+    import { resolve } from '$app/paths';
 
     let version = $state('...');
     let runtime = $state<RuntimeState>({ state: 'not_running' });
@@ -99,7 +100,7 @@
 
         <div class="grid gap-3">
             <a
-                href="/convert"
+                href={resolve('/convert')}
                 class="group relative flex items-center justify-between gap-4 overflow-hidden rounded-xl
                        border border-anasthasia-accent/30 bg-anasthasia-surface/85 p-5
                        backdrop-blur transition-all duration-150
@@ -133,7 +134,7 @@
             </a>
 
             <div class="flex gap-3">
-                <a href="/discover" class={secondaryCard}>
+                <a href={resolve('/discover')} class={secondaryCard}>
                     <div
                         class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-anasthasia-border bg-anasthasia-panel"
                     >
@@ -151,7 +152,7 @@
                         class="text-anasthasia-border transition-colors duration-150 group-hover:text-anasthasia-accent"
                     />
                 </a>
-                <a href="/settings" class={secondaryCard}>
+                <a href={resolve('/settings')} class={secondaryCard}>
                     <div
                         class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-anasthasia-border bg-anasthasia-panel"
                     >

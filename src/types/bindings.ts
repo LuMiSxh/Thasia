@@ -8,7 +8,8 @@ export const commands = {
 	scanSource: (path: string) => typedError<VolumeMeta[], AppError>(__TAURI_INVOKE("scan_source", { path })),
 	scanCurrentSource: () => typedError<VolumeMeta[], AppError>(__TAURI_INVOKE("scan_current_source")),
 	buildPipelinePlan: (options: ConvertOptions, edits: VolumeEdit[]) => typedError<PipelinePlan, AppError>(__TAURI_INVOKE("build_pipeline_plan", { options, edits })),
-	convert: (options: ConvertOptions, edits: VolumeEdit[]) => typedError<null, AppError>(__TAURI_INVOKE("convert", { options, edits })),
+	convert: (options: ConvertOptions, edits: VolumeEdit[]) => typedError<ConversionSummary, AppError>(__TAURI_INVOKE("convert", { options, edits })),
+	openLastOutput: () => typedError<null, AppError>(__TAURI_INVOKE("open_last_output")),
 	/**
 	 *  Request cooperative cancellation of an in-flight `convert`.
 	 * 
@@ -44,7 +45,6 @@ export const commands = {
 /** Events */
 export const events = {
 	chapterDownloadEvent: makeEvent<ChapterDownloadEvent>("chapter-download-event"),
-	conversionCompleteEvent: makeEvent<ConversionCompleteEvent>("conversion-complete-event"),
 	downloadCompleteEvent: makeEvent<DownloadCompleteEvent>("download-complete-event"),
 	downloadStartEvent: makeEvent<DownloadStartEvent>("download-start-event"),
 	imageProgressEvent: makeEvent<ImageProgressEvent>("image-progress-event"),
@@ -101,8 +101,16 @@ export type ColorEnhanceMode =
 // Stronger lift for very faded scans.
 "Strong";
 
-// Emitted when all volumes are done.
-export type ConversionCompleteEvent = {
+export type ConversionOutput = {
+	volume_num: number,
+	volume_name: string,
+	path: string,
+};
+
+export type ConversionStatus = "completed" | "completed_with_failures" | "cancelled";
+
+export type ConversionSummary = {
+	status: ConversionStatus,
 	successful: number,
 	failed: number,
 	duration_secs: number,
@@ -118,18 +126,13 @@ export type ConversionCompleteEvent = {
 	outputs: ConversionOutput[],
 };
 
-export type ConversionOutput = {
-	volume_num: number,
-	volume_name: string,
-	path: string,
-};
-
 // Sent from frontend to the convert command.
 export type ConvertOptions = {
 	output_dir: string,
 	output_name: string,
 	create_directory: boolean,
 	image_format: ImageFormat,
+	quality_profile?: QualityProfile,
 	max_width: number | null,
 	force_reencode: boolean,
 	clean_tones: boolean,
@@ -193,7 +196,7 @@ export type ImageFormat =
 // Keep original format without re-encoding.
 "Original";
 
-// Emitted after each image is encoded and written.
+// Emitted after each source page is processed.
 export type ImageProgressEvent = {
 	volume_num: number,
 	current: number,
@@ -293,6 +296,15 @@ export type PipelineStepEffects = {
 	passthrough: boolean,
 };
 
+// AVIF quality and size trade-off.
+export type QualityProfile =
+// Preserve fine linework and gradients, at the cost of larger files.
+"High" |
+// Moderate quality and file size.
+"Balanced" |
+// Prefer smaller files when some visible loss is acceptable.
+"Compact";
+
 export type RuntimeState = { state: "not_installed" } | { state: "not_running" } | { state: "starting" } | { state: "ready"; port: number } | { state: "error"; message: string };
 
 // Emitted each time one image finishes scanning (for large archives).
@@ -343,7 +355,7 @@ export type UpdateInfo = {
 // Emitted when a volume finishes (success or failure).
 export type VolumeCompleteEvent = {
 	volume_num: number,
-	success: boolean,
+	status: VolumeStatus,
 	error: string | null,
 	output_path: string | null,
 };
@@ -374,6 +386,8 @@ export type VolumeStartEvent = {
 	total_volumes: number,
 };
 
+export type VolumeStatus = "completed" | "failed" | "cancelled";
+
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {
@@ -399,4 +413,3 @@ function makeEvent<T>(name: string) {
 
     return Object.assign(fn, base);
 }
-

@@ -1,10 +1,12 @@
 use crate::suwayomi::types::{InstallProgress, InstalledInfo, ReleaseInfo};
+use crate::transaction;
 use crate::{Result, SourceError};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
+use tracing::warn;
 
 const REPO_API: &str = "https://api.github.com/repos/Suwayomi/Suwayomi-Server/releases";
 
@@ -70,7 +72,13 @@ impl SuwayomiInstaller {
             Some(v) => v,
             None => return Ok(None),
         };
-        let size = dir_size(self.bin_dir()).await.unwrap_or(0);
+        let size = match dir_size(self.bin_dir()).await {
+            Ok(size) => size,
+            Err(error) => {
+                warn!(%error, "could not calculate Suwayomi installation size");
+                0
+            }
+        };
         Ok(Some(InstalledInfo { version, size }))
     }
 
@@ -82,9 +90,13 @@ impl SuwayomiInstaller {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())?;
         // Use async try_exists to avoid blocking the runtime thread.
-        let launcher_present = tokio::fs::try_exists(self.launcher_path())
-            .await
-            .unwrap_or(false);
+        let launcher_present = match tokio::fs::try_exists(self.launcher_path()).await {
+            Ok(present) => present,
+            Err(error) => {
+                warn!(%error, "could not inspect the Suwayomi launcher");
+                false
+            }
+        };
         launcher_present.then_some(version)
     }
 
@@ -100,7 +112,7 @@ impl SuwayomiInstaller {
         };
 
         tokio::fs::create_dir_all(&self.root).await?;
-        let temp = tempfile::tempdir_in(&self.root)?;
+        let temp = transaction::staging_dir(&self.root, ".suwayomi-install-").await?;
         let archive_path = temp.path().join(&release.asset_name);
         self.download_asset(&release, &archive_path, progress.clone())
             .await?;
@@ -117,23 +129,29 @@ impl SuwayomiInstaller {
         tokio::fs::create_dir_all(&normalized).await?;
         tokio::fs::rename(server_root, normalized.join("Suwayomi-Server")).await?;
 
-        let final_dir = self.bin_dir();
-        if final_dir.exists() {
-            tokio::fs::remove_dir_all(&final_dir).await?;
-        }
-        tokio::fs::rename(&normalized, &final_dir).await?;
-
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if self.java_path().exists() {
-                let mut perms = tokio::fs::metadata(self.java_path()).await?.permissions();
+            let java_path = normalized
+                .join("Suwayomi-Server")
+                .join("jre")
+                .join("bin")
+                .join("java");
+            if tokio::fs::try_exists(&java_path).await? {
+                let mut perms = tokio::fs::metadata(&java_path).await?.permissions();
                 perms.set_mode(perms.mode() | 0o755);
-                tokio::fs::set_permissions(self.java_path(), perms).await?;
+                tokio::fs::set_permissions(java_path, perms).await?;
             }
         }
 
-        tokio::fs::write(final_dir.join("VERSION"), &release.version).await?;
+        tokio::fs::write(normalized.join("VERSION"), &release.version).await?;
+        transaction::replace_directory(
+            &normalized,
+            &self.bin_dir(),
+            ".suwayomi-backup-",
+            "Suwayomi update",
+        )
+        .await?;
         let _ = progress
             .send(InstallProgress::Complete {
                 version: release.version,
@@ -144,7 +162,7 @@ impl SuwayomiInstaller {
 
     pub async fn uninstall(&self) -> Result<()> {
         let dir = self.bin_dir();
-        if dir.exists() {
+        if tokio::fs::try_exists(&dir).await? {
             tokio::fs::remove_dir_all(dir).await?;
         }
         Ok(())
@@ -152,7 +170,7 @@ impl SuwayomiInstaller {
 
     pub async fn reset_data(&self) -> Result<()> {
         let dir = self.data_dir();
-        if dir.exists() {
+        if tokio::fs::try_exists(&dir).await? {
             tokio::fs::remove_dir_all(&dir).await?;
         }
         tokio::fs::create_dir_all(dir).await?;
@@ -170,7 +188,7 @@ impl SuwayomiInstaller {
             .json()
             .await?;
 
-        let suffix = asset_suffix();
+        let suffix = asset_suffix()?;
         let asset = release
             .assets
             .iter()
@@ -226,8 +244,9 @@ impl SuwayomiInstaller {
     }
 
     async fn verify_checksum(&self, release: &ReleaseInfo, archive_path: &Path) -> Result<()> {
-        let Some(url) = &release.checksum_url else {
-            return Ok(());
+        let url = match &release.checksum_url {
+            Some(url) => url,
+            None => return Ok(()),
         };
         let checksums = self
             .http
@@ -290,13 +309,15 @@ struct GithubAsset {
     size: u64,
 }
 
-fn asset_suffix() -> &'static str {
+fn asset_suffix() -> Result<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => "-windows-x64.zip",
-        ("macos", "x86_64") => "-macOS-x64.tar.gz",
-        ("macos", "aarch64") => "-macOS-arm64.tar.gz",
-        ("linux", "x86_64") => "-linux-x64.tar.gz",
-        _ => "-linux-x64.tar.gz",
+        ("windows", "x86_64") => Ok("-windows-x64.zip"),
+        ("macos", "x86_64") => Ok("-macOS-x64.tar.gz"),
+        ("macos", "aarch64") => Ok("-macOS-arm64.tar.gz"),
+        ("linux", "x86_64") => Ok("-linux-x64.tar.gz"),
+        (os, arch) => Err(SourceError::suwayomi(format!(
+            "Suwayomi does not publish a bundled release for {os}/{arch}"
+        ))),
     }
 }
 
@@ -327,10 +348,8 @@ async fn extract_archive(archive: &Path, destination: &Path, name: &str) -> Resu
 async fn find_server_root(extracted: &Path) -> Result<PathBuf> {
     let extracted = extracted.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        for entry in walkdir::WalkDir::new(&extracted)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
+        for entry in walkdir::WalkDir::new(&extracted) {
+            let entry = entry?;
             if !entry.file_type().is_file()
                 || entry.file_name().to_str() != Some("Suwayomi-Server.jar")
             {
@@ -361,10 +380,8 @@ async fn dir_size(path: PathBuf) -> std::io::Result<u64> {
         let mut total = 0;
         // WalkDir silently yields no entries when the path is absent, so
         // the pre-existence check (TOCTOU) is unnecessary.
-        for entry in walkdir::WalkDir::new(&path)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
+        for entry in walkdir::WalkDir::new(&path) {
+            let entry = entry.map_err(std::io::Error::other)?;
             if entry.file_type().is_file() {
                 total += entry.metadata()?.len();
             }

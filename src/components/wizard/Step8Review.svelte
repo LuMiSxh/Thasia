@@ -3,17 +3,7 @@
     import { formatAppError } from '$lib/errors';
     import { buildConvertOptions, buildVolumeEdits } from '$lib/wizard/payload';
     import { commands, type PipelinePlan } from '$types/bindings';
-    import {
-        IconFolderOpen,
-        IconFolderPlus,
-        IconPhoto,
-        IconPackage,
-        IconDirection,
-        IconStack,
-        IconBook,
-        IconFile,
-        IconRoute,
-    } from '@tabler/icons-svelte';
+    import { Alert, Badge, FieldRow, Panel, PathDisplay, Spinner } from 'anasthasia';
     import WizardStep from './WizardStep.svelte';
 
     let {
@@ -42,36 +32,41 @@
     );
     let pipelinePlan = $state<PipelinePlan | null>(null);
     let pipelineError = $state('');
+    let pipelineRevision = 0;
 
-    const rows = $derived([
-        { icon: IconFolderOpen, label: 'Source', value: wizard.sourcePath },
-        {
-            icon: IconFolderPlus,
-            label: 'Output',
-            value: `${wizard.outputDir} / ${wizard.outputName}`,
-        },
-        {
-            icon: IconPhoto,
-            label: 'Image format',
-            value: `${wizard.imageFormat.toUpperCase()}${wizard.maxWidth ? ` (max ${wizard.maxWidth}px)` : ''}${wizard.forceReencode ? ' · force re-encode' : ''}${wizard.cleanTones ? ' · clean tones' : ''}${wizard.colorEnhance !== 'off' ? ` · color ${wizard.colorEnhance}` : ''}${wizard.sharpen !== 'off' ? ' · sharpen' : ''}`,
-        },
-        { icon: IconPackage, label: 'Container', value: wizard.container.toUpperCase() },
-        ...(wizard.container === 'epub'
-            ? [{ icon: IconDirection, label: 'Direction', value: wizard.direction.toUpperCase() }]
-            : []),
-        { icon: IconStack, label: 'Bundling', value: wizard.bundle },
-        { icon: IconBook, label: 'Volumes', value: String(wizard.pageEdits.length) },
-        {
-            icon: IconFile,
-            label: 'Pages',
-            value: `${totalPages} included${excludedPages ? ` · ${excludedPages} excluded` : ''}${addedPages ? ` · ${addedPages} added` : ''}`,
-        },
+    let imageRecipe = $derived.by(() => {
+        const recipe = [wizard.imageFormat.toUpperCase()];
+        if (wizard.imageFormat === 'avif') recipe.push(`${wizard.qualityProfile} detail`);
+        if (wizard.maxWidth) recipe.push(`Max ${wizard.maxWidth}px`);
+        if (wizard.forceReencode) recipe.push('Force re-encode');
+        if (wizard.cleanTones) recipe.push('Tone cleanup');
+        if (wizard.colorEnhance !== 'off') recipe.push(`${wizard.colorEnhance} color`);
+        if (wizard.sharpen !== 'off') recipe.push('Sharpen');
+        if (wizard.autoCrop)
+            recipe.push(wizard.cropPadding ? `Crop +${wizard.cropPadding}px` : 'Auto crop');
+        if (wizard.moireReduction) recipe.push('Moiré reduction');
+        if (wizard.einkDither) recipe.push('E-ink');
+        if (wizard.splitDoublePage) recipe.push('Split spreads');
+        return recipe;
+    });
+
+    let packageRecipe = $derived([
+        wizard.container.toUpperCase(),
+        ...(wizard.container === 'epub' ? [wizard.direction.toUpperCase()] : []),
+        wizard.bundle === 'flatten' ? 'Single volume' : 'Detected volumes',
     ]);
 
+    let activeStageCount = $derived(
+        pipelinePlan?.stages.filter((stage) => stage.enabled).length ?? 0
+    );
+
     $effect(() => {
+        const revision = ++pipelineRevision;
+        pipelinePlan = null;
         commands
             .buildPipelinePlan(buildConvertOptions(wizard), buildVolumeEdits(wizard))
             .then((result) => {
+                if (revision !== pipelineRevision) return;
                 if (result.status === 'ok') {
                     pipelinePlan = result.data;
                     pipelineError = '';
@@ -82,10 +77,22 @@
             });
     });
 
-    function costLabel(cost: PipelinePlan['stages'][number]['steps'][number]['cost']) {
-        return cost.charAt(0).toUpperCase() + cost.slice(1);
+    function validatePlan() {
+        if (wizard.pageEdits.length === 0) return 'There are no volumes to convert.';
+        const emptyVolume = wizard.pageEdits.find((volume) =>
+            volume.pages.every((page) => page.excluded)
+        );
+        if (emptyVolume) return `Volume ${emptyVolume.volumeNum} has no included pages.`;
+        if (pipelineError) return pipelineError;
+        return pipelinePlan ? null : 'The conversion plan is still loading.';
     }
 </script>
+
+{#snippet pipelineActions()}
+    {#if pipelinePlan}
+        <Badge variant="accent">{activeStageCount} active</Badge>
+    {/if}
+{/snippet}
 
 <WizardStep
     title="Review"
@@ -95,66 +102,106 @@
     {backDisabled}
     nextLabel="Start Converting"
     nextVariant="primary"
+    validate={validatePlan}
 >
-    <div class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface">
-        {#each rows as row, i (row.label)}
-            {@const Icon = row.icon}
-            <div
-                class="flex items-center gap-3 px-4 py-3 {i !== rows.length - 1
-                    ? 'border-b border-anasthasia-border'
-                    : ''}"
+    <Panel
+        label="Conversion"
+        title={wizard.outputName}
+        headingLevel={3}
+        animate={false}
+        class="shrink-0"
+    >
+        <div class="flex flex-col gap-4">
+            <FieldRow
+                label="Source"
+                hint="Pages currently selected in the editor"
+                orientation="vertical"
             >
-                <Icon size={14} class="flex-shrink-0 text-anasthasia-muted" />
-                <span class="w-28 flex-shrink-0 text-xs text-anasthasia-muted">{row.label}</span>
-                <span class="min-w-0 flex-1 truncate text-sm font-medium" title={row.value}>
-                    {row.value}
-                </span>
-            </div>
-        {/each}
-    </div>
+                <PathDisplay class="w-full" value={wizard.sourcePath} />
+            </FieldRow>
 
-    <div class="overflow-hidden rounded-xl border border-anasthasia-border bg-anasthasia-surface">
-        <div class="border-b border-anasthasia-border bg-anasthasia-panel px-4 py-2.5">
-            <div class="flex items-center gap-2">
-                <IconRoute size={14} class="text-anasthasia-muted" />
-                <span class="text-[10px] font-bold tracking-widest text-anasthasia-muted uppercase">
-                    Pipeline
-                </span>
+            <div class="border-t border-anasthasia-border pt-4">
+                <FieldRow label="Destination" hint="Folder and output name" orientation="vertical">
+                    <PathDisplay
+                        class="w-full"
+                        value={`${wizard.outputDir} / ${wizard.outputName}`}
+                    />
+                </FieldRow>
+            </div>
+
+            <div class="border-t border-anasthasia-border pt-4">
+                <FieldRow
+                    label="Image recipe"
+                    hint="Applied from left to right where relevant"
+                    orientation="vertical"
+                >
+                    <div class="flex flex-wrap gap-1.5">
+                        {#each imageRecipe as item, index (item)}
+                            <Badge variant={index === 0 ? 'accent' : 'default'}>{item}</Badge>
+                        {/each}
+                    </div>
+                </FieldRow>
+            </div>
+
+            <div class="grid gap-4 border-t border-anasthasia-border pt-4 sm:grid-cols-2">
+                <FieldRow label="Package" orientation="vertical">
+                    <div class="flex flex-wrap gap-1.5">
+                        {#each packageRecipe as item, index (item)}
+                            <Badge variant={index === 0 ? 'accent' : 'default'}>{item}</Badge>
+                        {/each}
+                    </div>
+                </FieldRow>
+                <FieldRow label="Pages" orientation="vertical">
+                    <div class="flex flex-wrap gap-1.5">
+                        <Badge variant="mono">{totalPages} included</Badge>
+                        {#if excludedPages}<Badge>{excludedPages} excluded</Badge>{/if}
+                        {#if addedPages}<Badge variant="accent">{addedPages} added</Badge>{/if}
+                        <Badge>{wizard.pageEdits.length} volumes</Badge>
+                    </div>
+                </FieldRow>
             </div>
         </div>
+    </Panel>
+
+    <Panel
+        label="Pipeline"
+        title="Processing recipe"
+        headingLevel={3}
+        actions={pipelineActions}
+        animate={false}
+        class="shrink-0"
+    >
         {#if pipelinePlan}
-            <div class="divide-y divide-anasthasia-border">
+            <div class="flex flex-col gap-4">
                 {#each pipelinePlan.stages as stage (stage.id)}
-                    <div class="px-4 py-3">
-                        <div class="mb-2 flex items-center justify-between gap-3">
-                            <span class="text-sm font-medium">{stage.label}</span>
-                            <span
-                                class="text-xs {stage.enabled
-                                    ? 'text-anasthasia-muted'
-                                    : 'text-anasthasia-muted/60'}"
-                            >
-                                {stage.enabled ? 'Active' : 'Skipped'}
-                            </span>
-                        </div>
+                    <FieldRow
+                        label={stage.label}
+                        hint={stage.enabled ? 'Active for this conversion' : 'Skipped'}
+                        orientation="vertical"
+                        class={stage.enabled ? '' : 'opacity-60'}
+                    >
                         <div class="flex flex-wrap gap-1.5">
                             {#each stage.steps as step (step.id)}
-                                <span
-                                    class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs {step.enabled
-                                        ? 'text-anasthasia-foreground border-anasthasia-border bg-anasthasia-panel'
-                                        : 'border-anasthasia-border/60 bg-transparent text-anasthasia-muted'}"
-                                    title={`${step.category} · ${costLabel(step.cost)}`}
+                                <Badge
+                                    variant={step.enabled ? 'accent' : 'default'}
+                                    class={step.enabled ? '' : 'opacity-70'}
                                 >
                                     {step.label}
-                                </span>
+                                </Badge>
                             {/each}
                         </div>
-                    </div>
+                    </FieldRow>
                 {/each}
             </div>
+        {:else if pipelineError}
+            <Alert variant="danger" title="Could not build the processing recipe">
+                {pipelineError}
+            </Alert>
         {:else}
-            <div class="px-4 py-3 text-sm text-anasthasia-muted">
-                {pipelineError || 'Preparing pipeline…'}
+            <div class="flex items-center gap-2 text-sm text-anasthasia-muted">
+                <Spinner size="sm" label="Preparing processing recipe" />
+                Preparing processing recipe…
             </div>
         {/if}
-    </div>
+    </Panel>
 </WizardStep>

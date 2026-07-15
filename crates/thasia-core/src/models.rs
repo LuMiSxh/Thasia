@@ -80,6 +80,22 @@ pub enum ImageFormat {
     Original,
 }
 
+/// AVIF quality and size trade-off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "tauri",
+    derive(serde::Serialize, serde::Deserialize, specta::Type)
+)]
+pub enum QualityProfile {
+    /// Preserve fine linework and gradients, at the cost of larger files.
+    #[default]
+    High,
+    /// Moderate quality and file size.
+    Balanced,
+    /// Prefer smaller files when some visible loss is acceptable.
+    Compact,
+}
+
 /// Optional color enhancement for washed-out color pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(

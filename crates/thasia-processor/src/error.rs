@@ -5,6 +5,8 @@ pub type Result<T> = std::result::Result<T, ProcessorError>;
 
 #[derive(Debug, Error)]
 pub enum ProcessorError {
+    #[error("Image fetch failed for {path}: {message}")]
+    Fetch { path: String, message: String },
     #[error("Image decode failed: {0}")]
     Decode(String),
     #[error("AVIF decode failed: {0}")]
@@ -20,6 +22,13 @@ pub enum ProcessorError {
 }
 
 impl ProcessorError {
+    pub fn fetch(path: impl Into<String>, error: impl std::fmt::Display) -> Self {
+        Self::Fetch {
+            path: path.into(),
+            message: error.to_string(),
+        }
+    }
+
     pub fn decode(error: impl std::fmt::Display) -> Self {
         Self::Decode(error.to_string())
     }

@@ -1,7 +1,9 @@
 use crate::suwayomi::types::{
     ChapterMeta, ExtensionInfo, MangaDetail, SearchPage, SearchResult, SourceInfo,
 };
+use crate::transaction;
 use crate::{Result, SourceError};
+use futures_util::StreamExt;
 use regex::Regex;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
@@ -11,6 +13,9 @@ use std::sync::{Arc, LazyLock};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tracing::warn;
+
+const MAX_CHAPTER_PAGES: usize = 20_000;
+const MAX_PAGE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct SuwayomiClient {
@@ -43,12 +48,14 @@ impl SuwayomiClient {
     }
 
     pub async fn install_extension(&self, pkg: &str) -> Result<()> {
+        validate_extension_package(pkg)?;
         self.rest_status(&format!("extension/install/{pkg}"))
             .await?;
         Ok(())
     }
 
     pub async fn uninstall_extension(&self, pkg: &str) -> Result<()> {
+        validate_extension_package(pkg)?;
         self.rest_status(&format!("extension/uninstall/{pkg}"))
             .await?;
         Ok(())
@@ -222,8 +229,18 @@ impl SuwayomiClient {
                 "No pages returned for chapter ID {chapter_id}"
             )));
         }
+        if pages.len() > MAX_CHAPTER_PAGES {
+            return Err(SourceError::suwayomi(format!(
+                "Chapter {chapter_id} returned too many pages ({})",
+                pages.len()
+            )));
+        }
 
-        tokio::fs::create_dir_all(destination).await?;
+        let parent = destination.parent().ok_or_else(|| {
+            SourceError::suwayomi("Chapter download destination has no parent directory")
+        })?;
+        tokio::fs::create_dir_all(parent).await?;
+        let staging = transaction::staging_dir(parent, ".chapter-download-").await?;
 
         let semaphore = Arc::new(Semaphore::new(8));
         let mut tasks = JoinSet::new();
@@ -231,7 +248,7 @@ impl SuwayomiClient {
         for (index, page_url) in pages.into_iter().enumerate() {
             let client = self.clone();
             let semaphore = semaphore.clone();
-            let destination = destination.to_path_buf();
+            let destination = staging.path().to_path_buf();
             tasks.spawn(async move {
                 let _permit = semaphore.acquire_owned().await.map_err(|e| {
                     SourceError::suwayomi(format!("Page download worker failed: {e}"))
@@ -246,7 +263,13 @@ impl SuwayomiClient {
             result??;
         }
 
-        Ok(())
+        transaction::replace_directory(
+            staging.path(),
+            destination,
+            ".chapter-backup-",
+            "chapter download",
+        )
+        .await
     }
 
     async fn download_page_image(
@@ -265,8 +288,39 @@ impl SuwayomiClient {
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let final_url = response.url().to_string();
-        let bytes = error_for_status_with_body(response).await?.bytes().await?;
-        let extension = image_extension(content_type.as_deref(), &final_url);
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_PAGE_BYTES as u64)
+        {
+            return Err(SourceError::suwayomi(format!(
+                "Page {} is larger than the {} MiB limit",
+                index + 1,
+                MAX_PAGE_BYTES / 1024 / 1024
+            )));
+        }
+        let response = error_for_status_with_body(response).await?;
+        let mut stream = response.bytes_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            if bytes.len().saturating_add(chunk.len()) > MAX_PAGE_BYTES {
+                return Err(SourceError::suwayomi(format!(
+                    "Page {} exceeded the {} MiB limit",
+                    index + 1,
+                    MAX_PAGE_BYTES / 1024 / 1024
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let extension = image_extension(content_type.as_deref(), &final_url).ok_or_else(|| {
+            SourceError::suwayomi(format!("Page {} is not a supported image", index + 1))
+        })?;
+        if !matches_image_signature(&bytes, extension) {
+            return Err(SourceError::suwayomi(format!(
+                "Page {} did not contain valid {extension} image data",
+                index + 1
+            )));
+        }
         let path = destination.join(format!("{:03}.{extension}", index + 1));
         tokio::fs::write(path, bytes).await?;
         Ok(())
@@ -343,6 +397,17 @@ impl SuwayomiClient {
         }
         Some(url)
     }
+}
+
+fn validate_extension_package(package: &str) -> Result<()> {
+    if package.is_empty()
+        || !package
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(SourceError::suwayomi("Invalid extension package name"));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -479,31 +544,33 @@ fn chapter_meta(chapter: ChapterGql) -> ChapterMeta {
     }
 }
 
-static VOLUME_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bvol(?:ume)?\.?\s*(\d+)\b").expect("invalid volume regex"));
+static VOLUME_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)\bvol(?:ume)?\.?\s*(\d+)\b").ok());
 
 fn parse_volume_from_name(name: &str) -> Option<u32> {
     VOLUME_RE
-        .captures(name)
+        .as_ref()
+        .and_then(|regex| regex.captures(name))
         .and_then(|caps| caps.get(1))
         .and_then(|m| m.as_str().parse::<u32>().ok())
 }
 
-fn image_extension(content_type: Option<&str>, url: &str) -> &'static str {
-    let from_content_type = content_type
-        .and_then(|value| value.split(';').next())
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .and_then(|value| match value.as_str() {
+fn image_extension(content_type: Option<&str>, url: &str) -> Option<&'static str> {
+    if let Some(content_type) = content_type {
+        return match content_type
+            .split(';')
+            .next()
+            .unwrap_or(content_type)
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "image/jpeg" | "image/jpg" => Some("jpg"),
             "image/png" => Some("png"),
             "image/webp" => Some("webp"),
             "image/avif" => Some("avif"),
-            "image/gif" => Some("gif"),
             _ => None,
-        });
-    if let Some(extension) = from_content_type {
-        return extension;
+        };
     }
 
     let path = url.split('?').next().unwrap_or(url);
@@ -513,12 +580,28 @@ fn image_extension(content_type: Option<&str>, url: &str) -> &'static str {
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("jpg") | Some("jpeg") => "jpg",
-        Some("png") => "png",
-        Some("webp") => "webp",
-        Some("avif") => "avif",
-        Some("gif") => "gif",
-        _ => "jpg",
+        Some("jpg") | Some("jpeg") => Some("jpg"),
+        Some("png") => Some("png"),
+        Some("webp") => Some("webp"),
+        Some("avif") => Some("avif"),
+        _ => None,
+    }
+}
+
+fn matches_image_signature(bytes: &[u8], extension: &str) -> bool {
+    match extension {
+        "jpg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12).is_some_and(|tag| tag == b"WEBP"),
+        "avif" => {
+            bytes.get(4..8).is_some_and(|tag| tag == b"ftyp")
+                && bytes.get(8..32.min(bytes.len())).is_some_and(|brands| {
+                    brands
+                        .windows(4)
+                        .any(|brand| brand == b"avif" || brand == b"avis")
+                })
+        }
+        _ => false,
     }
 }
 
@@ -540,7 +623,10 @@ async fn error_for_status_with_body(response: reqwest::Response) -> Result<reqwe
 
 #[cfg(test)]
 mod tests {
-    use super::parse_volume_from_name;
+    use super::{
+        image_extension, matches_image_signature, parse_volume_from_name,
+        validate_extension_package,
+    };
 
     #[test]
     fn parse_volume_from_name_cases() {
@@ -560,5 +646,33 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(parse_volume_from_name(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn page_extension_rejects_unsupported_content() {
+        assert_eq!(image_extension(Some("image/png"), "page"), Some("png"));
+        assert_eq!(image_extension(Some("image/gif"), "page.gif"), None);
+        assert_eq!(image_extension(Some("text/html"), "page"), None);
+        assert_eq!(
+            image_extension(None, "https://example.test/page.webp?token=x"),
+            Some("webp")
+        );
+    }
+
+    #[test]
+    fn image_signatures_reject_html_with_an_image_extension() {
+        assert!(matches_image_signature(b"\xff\xd8\xffpayload", "jpg"));
+        assert!(matches_image_signature(b"\x89PNG\r\n\x1a\npayload", "png"));
+        assert!(!matches_image_signature(
+            b"<html>not an image</html>",
+            "jpg"
+        ));
+    }
+
+    #[test]
+    fn extension_package_name_cannot_change_the_request_path() {
+        assert!(validate_extension_package("eu.kanade.extension.en.example").is_ok());
+        assert!(validate_extension_package("../settings").is_err());
+        assert!(validate_extension_package("pkg/name").is_err());
     }
 }

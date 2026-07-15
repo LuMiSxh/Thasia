@@ -25,9 +25,8 @@ export default [
     {
         rules: {
             '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
-            '@typescript-eslint/no-explicit-any': 'off',
+            '@typescript-eslint/no-explicit-any': 'error',
             'no-console': 'warn',
-            'svelte/no-navigation-without-resolve': 'off',
             'no-empty': ['error', { allowEmptyCatch: true }],
         },
     },

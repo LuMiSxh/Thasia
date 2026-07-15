@@ -1,4 +1,4 @@
-use crate::{Generator, PackagerError, Result};
+use crate::{Generator, PackagerError, Result, transaction};
 use async_trait::async_trait;
 use async_zip::{
     Compression, ZipEntryBuilder, base::write::ZipFileWriter as BaseZipFileWriter,
@@ -13,6 +13,7 @@ const COMIC_INFO: &str = include_str!("../templates/comic_info.xml");
 pub struct CbzGenerator {
     writer: Option<ZipFileWriter<File>>,
     output_path: Option<PathBuf>,
+    staging_path: Option<tempfile::TempPath>,
     volume_name: String,
     page_count: u32,
 }
@@ -22,6 +23,7 @@ impl CbzGenerator {
         Self {
             writer: None,
             output_path: None,
+            staging_path: None,
             volume_name: String::new(),
             page_count: 0,
         }
@@ -40,9 +42,11 @@ impl Generator for CbzGenerator {
         tokio::fs::create_dir_all(output_dir).await?;
         let safe_volume_name = sanitize_filename_component(volume_name)?;
         let path = output_dir.join(format!("{safe_volume_name}.cbz"));
-        let file = File::create(&path).await?;
+        let staging_path = transaction::staging_file(output_dir).await?;
+        let file = File::create(&staging_path).await?;
         self.writer = Some(BaseZipFileWriter::with_tokio(file));
         self.output_path = Some(path);
+        self.staging_path = Some(staging_path);
         self.volume_name = safe_volume_name;
         Ok(())
     }
@@ -92,6 +96,14 @@ impl Generator for CbzGenerator {
         writer.write_entry_whole(builder, xml.as_bytes()).await?;
 
         writer.close().await?;
-        Ok(())
+        let staging_path = self
+            .staging_path
+            .take()
+            .ok_or(PackagerError::NotInitialized("CBZ staging path"))?;
+        let output_path = self
+            .output_path
+            .as_deref()
+            .ok_or(PackagerError::NotInitialized("CBZ output path"))?;
+        transaction::commit(&staging_path, output_path).await
     }
 }

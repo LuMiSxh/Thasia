@@ -20,6 +20,30 @@ jobs:
         steps:
             - uses: actions/checkout@v6
 
+            - name: Install system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf nasm cmake lld
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+              with:
+                  version: 11.13.0
+
+            - name: Set up Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version: lts/*
+                  cache: 'pnpm'
+
+            - name: Install Rust stable
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: clippy,rustfmt
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
             - name: Verify tag matches workspace version
               shell: bash
               run: |
@@ -30,6 +54,31 @@ jobs:
                     echo "::error::Tag version ($tag_version) does not match workspace version ($cargo_version)"
                     exit 1
                   fi
+                  package_version="$(node -p "require('./package.json').version")"
+                  tauri_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+                  if [ "$cargo_version" != "$package_version" ] || [ "$cargo_version" != "$tauri_version" ]; then
+                    echo "::error::Cargo ($cargo_version), package.json ($package_version), and tauri.conf.json ($tauri_version) versions must match"
+                    exit 1
+                  fi
+
+            - name: Check frontend formatting and lint
+              run: |
+                  pnpm format:check
+                  pnpm lint
+
+            - name: Check and build frontend
+              run: |
+                  pnpm check
+                  pnpm build
+
+            - name: Check Rust formatting
+              run: cargo fmt --all --check
+
+            - name: Lint Rust
+              run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+            - name: Test Rust
+              run: cargo test --workspace --all-features --locked
 
     publish-thasia:
         needs: validate
@@ -71,7 +120,7 @@ jobs:
             - name: setup pnpm
               uses: pnpm/action-setup@v6
               with:
-                  version: latest
+                  version: 11.13.0
 
             - name: setup node
               uses: actions/setup-node@v6

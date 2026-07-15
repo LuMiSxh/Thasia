@@ -10,31 +10,32 @@ use thasia_source::prelude::FetchedImage;
 pub(super) fn encode_images(
     raw: super::RawImage,
     opts: super::EncodeOptions,
-) -> Vec<ProcessorResult<ProcessedImage>> {
+) -> ProcessorResult<super::ProcessedBatch> {
+    let source_index = raw.source_index;
     let fetch_duration = raw.fetch_duration;
     let original_ext = raw.original_ext.clone();
     let base_parsed = raw.parsed;
 
     if !opts.transform.split_double_page || opts.format == ImageFormat::Original {
-        return vec![
-            encode_image(raw.bytes, &original_ext, opts, fetch_duration).map(|enc| {
-                ProcessedImage {
-                    parsed_data: base_parsed,
-                    image_data: enc.data,
-                    ext: enc.ext,
-                    width: enc.width,
-                    height: enc.height,
-                    stats: enc.stats,
-                }
-            }),
-        ];
+        let image = encode_image(raw.bytes, &original_ext, opts, fetch_duration).map(|enc| {
+            ProcessedImage {
+                parsed_data: base_parsed,
+                image_data: enc.data,
+                ext: enc.ext,
+                width: enc.width,
+                height: enc.height,
+                stats: enc.stats,
+            }
+        })?;
+        return Ok(super::ProcessedBatch {
+            source_index,
+            images: vec![image],
+        });
     }
 
+    let input_bytes = raw.bytes.byte_len() as u64;
     let decode_start = Instant::now();
-    let img = match decode_image(raw.bytes.as_ref(), &original_ext) {
-        Ok(img) => img,
-        Err(e) => return vec![Err(e)],
-    };
+    let img = decode_image(raw.bytes.as_ref(), &original_ext)?;
     let decode_ms = super::duration_ms(decode_start.elapsed());
     drop(raw.bytes);
 
@@ -42,31 +43,22 @@ pub(super) fn encode_images(
     let halves = maybe_split_double_page(img, opts.transform.direction);
     let split_ms = super::duration_ms(split_start.elapsed());
 
-    if halves.len() == 1 {
-        let img = halves.into_iter().next().unwrap();
-        let result =
-            encode_decoded_image(img, opts, fetch_duration, decode_ms, split_ms).map(|enc| {
-                ProcessedImage {
-                    parsed_data: base_parsed,
-                    image_data: enc.data,
-                    ext: enc.ext,
-                    width: enc.width,
-                    height: enc.height,
-                    stats: enc.stats,
-                }
-            });
-        return vec![result];
-    }
-
-    halves
+    let mut images = halves
         .into_iter()
         .enumerate()
         .map(|(i, half)| {
             let mut parsed = base_parsed.clone();
-            if i == 1 {
-                parsed.page_number += 0.5;
+            if i > 0 {
+                parsed.is_cover = false;
             }
-            encode_decoded_image(half, opts, fetch_duration, decode_ms, split_ms).map(|enc| {
+            let shared_fetch = if i == 0 {
+                fetch_duration
+            } else {
+                Duration::ZERO
+            };
+            let shared_decode = if i == 0 { decode_ms } else { 0.0 };
+            let shared_split = if i == 0 { split_ms } else { 0.0 };
+            encode_decoded_image(half, opts, shared_fetch, shared_decode, shared_split).map(|enc| {
                 ProcessedImage {
                     parsed_data: parsed,
                     image_data: enc.data,
@@ -77,7 +69,17 @@ pub(super) fn encode_images(
                 }
             })
         })
-        .collect()
+        .collect::<ProcessorResult<Vec<_>>>()?;
+
+    let first = images
+        .first_mut()
+        .ok_or(ProcessorError::InvalidBuffer("split page"))?;
+    first.stats.input_bytes = input_bytes;
+
+    Ok(super::ProcessedBatch {
+        source_index,
+        images,
+    })
 }
 
 fn encode_image(
@@ -87,7 +89,7 @@ fn encode_image(
     fetch_duration: Duration,
 ) -> ProcessorResult<super::EncodedImage> {
     let total_start = Instant::now();
-    let input_bytes = bytes.len() as u64;
+    let input_bytes = bytes.byte_len() as u64;
 
     if opts.format == ImageFormat::Original {
         let (w, h) = super::image_dimensions_best_effort(bytes.as_ref());
@@ -157,7 +159,10 @@ fn encode_decoded_image(
 
     let encode_start = Instant::now();
     let (data, ext) = match opts.format {
-        ImageFormat::Avif => (convert_to_avif(&img, tone)?, "avif".to_string()),
+        ImageFormat::Avif => (
+            convert_to_avif(&img, tone, opts.quality_profile)?,
+            "avif".to_string(),
+        ),
         ImageFormat::Webp => (convert_to_webp(&img, tone)?, "webp".to_string()),
         ImageFormat::Original => {
             return Err(ProcessorError::UnsupportedFormat(
@@ -186,7 +191,7 @@ fn encode_decoded_image(
     })
 }
 
-pub(super) fn decode_image(
+pub(crate) fn decode_image(
     bytes: &[u8],
     original_ext: &str,
 ) -> ProcessorResult<image::DynamicImage> {

@@ -13,6 +13,7 @@ export type VolumeEdit = {
 
 export type ColorEnhanceMode = 'off' | 'mild' | 'balanced' | 'strong';
 export type SharpenMode = 'off' | 'mild';
+export type QualityProfile = 'high' | 'balanced' | 'compact';
 
 export class WizardStore {
     // Step 1 — Source
@@ -25,6 +26,7 @@ export class WizardStore {
 
     // Step 3 — Image Format
     imageFormat = $state<'avif' | 'webp' | 'original'>('avif');
+    qualityProfile = $state<QualityProfile>('high');
     maxWidth = $state<number | null>(null);
     forceReencode = $state(false);
     cleanTones = $state(false);
@@ -93,12 +95,29 @@ export class WizardStore {
         }
     }
 
+    selectImageFormat(format: 'avif' | 'webp' | 'original'): void {
+        this.imageFormat = format;
+        if (format !== 'original') return;
+
+        this.maxWidth = null;
+        this.forceReencode = false;
+        this.cleanTones = false;
+        this.colorEnhance = 'off';
+        this.sharpen = 'off';
+        this.autoCrop = false;
+        this.cropPadding = 0;
+        this.moireReduction = false;
+        this.einkDither = false;
+        this.splitDoublePage = false;
+    }
+
     reset() {
         this.sourcePath = '';
         this.outputDir = '';
         this.outputName = 'output';
         this.createDirectory = false;
         this.imageFormat = 'avif';
+        this.qualityProfile = 'high';
         this.maxWidth = null;
         this.forceReencode = false;
         this.cleanTones = false;

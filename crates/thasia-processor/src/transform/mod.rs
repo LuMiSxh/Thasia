@@ -44,7 +44,10 @@ impl TransformOptions {
 
 /// Splits a landscape double-page spread into two images in logical reading order.
 /// Returns a single-element vec for portrait images.
-pub fn maybe_split_double_page(img: DynamicImage, direction: Direction) -> Vec<DynamicImage> {
+pub(crate) fn maybe_split_double_page(
+    img: DynamicImage,
+    direction: Direction,
+) -> Vec<DynamicImage> {
     let (w, h) = (img.width(), img.height());
     if h == 0 || (w as f32 / h as f32) <= DOUBLE_PAGE_RATIO {
         return vec![img];
@@ -59,7 +62,7 @@ pub fn maybe_split_double_page(img: DynamicImage, direction: Direction) -> Vec<D
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransformStep {
+enum TransformStep {
     NormalizeColor,
     DropOpaqueAlpha,
     Sharpen(SharpenMode),
@@ -70,18 +73,18 @@ pub enum TransformStep {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct TransformPipeline {
+pub(crate) struct TransformPipeline {
     options: TransformOptions,
 }
 
 impl TransformPipeline {
-    pub fn new(options: TransformOptions) -> Self {
+    pub(crate) fn new(options: TransformOptions) -> Self {
         Self { options }
     }
 
     /// Applies all configured transforms and returns the image tone, classified
     /// once after normalization so downstream encode steps don't re-scan.
-    pub fn apply(&self, img: &mut DynamicImage) -> ImageTone {
+    pub(crate) fn apply(&self, img: &mut DynamicImage) -> ImageTone {
         for step in DEFAULT_STEPS {
             step.apply(img);
         }
@@ -99,7 +102,7 @@ impl TransformPipeline {
         if self.options.clean_tones {
             tones::clean_scan_tones(img, tone);
         }
-        if self.options.color_enhance != ColorEnhanceMode::Off {
+        if self.options.color_enhance != ColorEnhanceMode::Off && !self.options.eink_dither {
             color::enhance_color(img, self.options.color_enhance, tone);
         }
         if self.options.sharpen != SharpenMode::Off {
@@ -179,6 +182,20 @@ mod tests {
         TransformStep::ResizeMaxWidth(100).apply(&mut img);
         assert_eq!(img.width(), 100);
         assert_eq!(img.height(), 50);
+    }
+
+    #[test]
+    fn linear_light_resize_does_not_gamma_correct_alpha() {
+        let image = ImageBuffer::from_fn(200, 20, |x, _| {
+            let alpha = if x % 2 == 0 { 0 } else { 255 };
+            Rgba([120, 120, 120, alpha])
+        });
+        let mut image = DynamicImage::ImageRgba8(image);
+
+        resize::resize_max_width(&mut image, 100);
+
+        let alpha = image.to_rgba8().get_pixel(50, 5).0[3];
+        assert!((80..=175).contains(&alpha), "unexpected alpha: {alpha}");
     }
 
     #[test]

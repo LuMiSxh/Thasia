@@ -1,4 +1,4 @@
-use crate::{Generator, PackagerError, Result};
+use crate::{Generator, PackagerError, Result, transaction};
 use async_trait::async_trait;
 use epub_builder::{EpubBuilder, EpubContent, EpubVersion, ZipLibrary};
 use std::io::{BufWriter, Cursor};
@@ -26,6 +26,7 @@ pub struct EpubGenerator {
     volume_name: String,
     direction: Direction,
     pages: Vec<ProcessedImage>,
+    staging_path: Option<tempfile::TempPath>,
 }
 
 impl EpubGenerator {
@@ -35,6 +36,7 @@ impl EpubGenerator {
             volume_name: String::new(),
             direction: Direction::default(),
             pages: Vec::new(),
+            staging_path: None,
         }
     }
 
@@ -57,6 +59,7 @@ impl Generator for EpubGenerator {
         let safe_volume_name = sanitize_filename_component(volume_name)?;
         self.output_dir = output_dir.to_path_buf();
         self.volume_name = safe_volume_name;
+        self.staging_path = Some(transaction::staging_file(output_dir).await?);
         Ok(())
     }
 
@@ -74,10 +77,13 @@ impl Generator for EpubGenerator {
 
     async fn finalize(self: Box<Self>) -> Result<()> {
         let output_path = self.output_dir.join(format!("{}.epub", self.volume_name));
+        let staging_path = self
+            .staging_path
+            .ok_or(PackagerError::NotInitialized("EPUB staging path"))?;
+        let write_path = staging_path.to_path_buf();
         let volume_name = self.volume_name.clone();
         let direction = self.direction;
-        // Pages already arrive in order — convert.rs (Tauri) and the CLI both
-        // feed add_page sequentially after sorting. No internal sort needed.
+        // Pages arrive in output order, so no internal sort is needed.
         let pages = self.pages;
 
         tokio::task::spawn_blocking(move || -> Result<()> {
@@ -123,12 +129,14 @@ impl Generator for EpubGenerator {
                     .map_err(PackagerError::epub)?;
             }
 
-            let file = std::fs::File::create(&output_path)?;
+            let file = std::fs::File::create(&write_path)?;
             let buf_writer = BufWriter::with_capacity(128 * 1024, file);
             epub.generate(buf_writer).map_err(PackagerError::epub)?;
 
             Ok(())
         })
-        .await?
+        .await??;
+
+        transaction::commit(&staging_path, &output_path).await
     }
 }

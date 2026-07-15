@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use thasia_core::ThasiaError;
 use thiserror::Error;
 
@@ -17,6 +18,18 @@ pub enum PackagerError {
     NotInitialized(&'static str),
     #[error("Background task failed: {0}")]
     Join(#[from] tokio::task::JoinError),
+    #[error("Invalid package destination: {0:?}")]
+    InvalidDestination(PathBuf),
+    #[error("Could not commit package to {destination:?}: {source}")]
+    Commit {
+        destination: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("Could not restore previous package at {destination:?}: {source}")]
+    Rollback {
+        destination: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl PackagerError {

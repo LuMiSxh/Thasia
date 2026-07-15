@@ -92,7 +92,7 @@ impl SuwayomiManager {
         let port = free_port()?;
         let java = self.installer.java_path();
         let jar = self.installer.jar_path();
-        if !java.exists() || !jar.exists() {
+        if !tokio::fs::try_exists(&java).await? || !tokio::fs::try_exists(&jar).await? {
             self.set_state(RuntimeState::NotInstalled).await;
             return Err(SourceError::suwayomi(
                 "Suwayomi Java runtime or server jar is missing",
@@ -347,12 +347,16 @@ async fn fixup_kcef_layout(_data_dir: &std::path::Path) {}
 /// builds. The current build writes a single overwriting `hs_err.log`, so the
 /// historical dumps just clutter the logs directory.
 async fn sweep_old_crash_dumps(log_dir: &std::path::Path) {
-    let Ok(mut read_dir) = tokio::fs::read_dir(log_dir).await else {
-        return;
+    let mut read_dir = match tokio::fs::read_dir(log_dir).await {
+        Ok(read_dir) => read_dir,
+        Err(_) => return,
     };
     while let Ok(Some(entry)) = read_dir.next_entry().await {
         let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
+        let name = match name.to_str() {
+            Some(name) => name,
+            None => continue,
+        };
         if name.starts_with("hs_err_pid") && name.ends_with(".log") {
             let _ = tokio::fs::remove_file(entry.path()).await;
         }

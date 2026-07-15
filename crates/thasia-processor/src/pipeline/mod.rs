@@ -1,22 +1,32 @@
 mod encode;
+#[cfg(test)]
+pub(crate) use encode::decode_image;
 
 use crate::{error::Result as ProcessorResult, retry::with_retries, transform::TransformOptions};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use thasia_core::prelude::{ImageFormat, ParsedImage, ProcessedImage, ProcessingStats};
+use thasia_core::prelude::{
+    ImageFormat, ParsedImage, ProcessedImage, ProcessingStats, QualityProfile,
+};
 use thasia_source::prelude::{FetchedImage, Source};
 use tokio::sync::mpsc;
-use tracing::warn;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EncodeOptions {
     pub format: ImageFormat,
+    pub quality_profile: QualityProfile,
     pub force_reencode: bool,
     pub transform: TransformOptions,
 }
 
+pub struct ProcessedBatch {
+    pub source_index: u32,
+    pub images: Vec<ProcessedImage>,
+}
+
 struct RawImage {
+    source_index: u32,
     parsed: ParsedImage,
     bytes: FetchedImage,
     original_ext: String,
@@ -31,20 +41,15 @@ struct EncodedImage {
     stats: ProcessingStats,
 }
 
-/// Two-stage pipeline:
-///
-/// Stage 1 — async fetch (tokio, bounded concurrency via semaphore)
-///   Parsed images arrive → fetch raw bytes with retry → send to raw channel.
-///
-/// Stage 2 — Rayon encode (dedicated std thread + rayon::scope)
-///   Receives (ParsedImage, raw bytes) → encodes in parallel across all CPU cores
-///   using Rayon's work-stealing, with no tokio overhead on the hot path.
+/// Fetches asynchronously, then processes images on the Rayon pool. Each input
+/// page produces one batch so split spreads stay ordered without distorting
+/// source-page progress.
 pub async fn start_pipeline_with_cancel<S: Source + 'static>(
     source: Arc<S>,
     parsed_rx: mpsc::Receiver<ParsedImage>,
     options: EncodeOptions,
     cancel: Arc<AtomicBool>,
-) -> mpsc::Receiver<ProcessorResult<ProcessedImage>> {
+) -> mpsc::Receiver<ProcessorResult<ProcessedBatch>> {
     start_pipeline_inner(source, parsed_rx, options, Some(cancel)).await
 }
 
@@ -53,7 +58,7 @@ async fn start_pipeline_inner<S: Source + 'static>(
     mut parsed_rx: mpsc::Receiver<ParsedImage>,
     options: EncodeOptions,
     cancel: Option<Arc<AtomicBool>>,
-) -> mpsc::Receiver<ProcessorResult<ProcessedImage>> {
+) -> mpsc::Receiver<ProcessorResult<ProcessedBatch>> {
     let (result_tx, result_rx) = mpsc::channel(64);
 
     let num_cores = std::thread::available_parallelism()
@@ -68,17 +73,21 @@ async fn start_pipeline_inner<S: Source + 'static>(
     let fetch_concurrency = source.fetch_concurrency_hint();
     let fetch_sem = Arc::new(tokio::sync::Semaphore::new(fetch_concurrency));
     let cancel_fetch = cancel.clone();
+    let result_tx_fetch = result_tx.clone();
     tokio::spawn(async move {
         while let Some(parsed) = parsed_rx.recv().await {
             if is_cancelled(&cancel_fetch) {
                 break;
             }
-            let Ok(permit) = fetch_sem.clone().acquire_owned().await else {
-                break;
+            let permit = match fetch_sem.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => break,
             };
             let source = source.clone();
             let raw_tx = raw_tx.clone();
+            let result_tx = result_tx_fetch.clone();
             let cancel = cancel_fetch.clone();
+            let source_index = parsed.page_number as u32;
 
             tokio::spawn(async move {
                 let _permit = permit;
@@ -109,6 +118,7 @@ async fn start_pipeline_inner<S: Source + 'static>(
                         }
                         let _ = raw_tx
                             .send(RawImage {
+                                source_index,
                                 parsed,
                                 bytes,
                                 original_ext: ext,
@@ -116,7 +126,11 @@ async fn start_pipeline_inner<S: Source + 'static>(
                             })
                             .await;
                     }
-                    Err(e) => warn!("Skipping {} (fetch failed): {}", label(), e),
+                    Err(error) => {
+                        let _ = result_tx
+                            .send(Err(crate::ProcessorError::fetch(label(), error)))
+                            .await;
+                    }
                 }
             });
         }
@@ -143,7 +157,9 @@ async fn start_pipeline_inner<S: Source + 'static>(
                 if is_cancelled(&cancel_encode) {
                     break;
                 }
-                slot_rx.recv().ok();
+                if slot_rx.recv().is_err() {
+                    break;
+                }
                 let result_tx = result_tx_enc.clone();
                 let slot_tx = slot_tx.clone();
                 let cancel = cancel_encode.clone();
@@ -152,11 +168,9 @@ async fn start_pipeline_inner<S: Source + 'static>(
                         let _ = slot_tx.send(());
                         return;
                     }
-                    let results = encode::encode_images(raw, opts);
+                    let result = encode::encode_images(raw, opts);
                     let _ = slot_tx.send(());
-                    for result in results {
-                        result_tx.blocking_send(result).ok();
-                    }
+                    let _ = result_tx.blocking_send(result);
                 });
             }
         });
@@ -217,11 +231,16 @@ fn encode_in_flight_limit(num_cores: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use thasia_core::prelude::{ColorEnhanceMode, SharpenMode};
+    use std::io::Cursor;
+    use std::path::PathBuf;
+    use thasia_core::prelude::{
+        ChapterIdentifier, ColorEnhanceMode, Direction, DiscoveredImage, SharpenMode,
+    };
 
     fn encode_options(format: ImageFormat) -> EncodeOptions {
         EncodeOptions {
             format,
+            quality_profile: QualityProfile::High,
             force_reencode: false,
             transform: TransformOptions::default(),
         }
@@ -311,5 +330,55 @@ mod tests {
     #[test]
     fn in_flight_limit_never_zero() {
         assert_eq!(encode_in_flight_limit(0), 1);
+    }
+
+    #[test]
+    fn split_page_is_returned_as_one_ordered_batch() {
+        let image = image::RgbImage::from_fn(240, 100, |x, _| {
+            if x < 120 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let raw = RawImage {
+            source_index: 7,
+            parsed: ParsedImage {
+                source: DiscoveredImage {
+                    absolute_path: PathBuf::from("spread.png"),
+                    relative_path: "spread.png".into(),
+                },
+                identifier: ChapterIdentifier {
+                    volume: Some(1),
+                    chapter: Some(1.0),
+                },
+                page_number: 7.0,
+                is_cover: true,
+            },
+            bytes: FetchedImage::Vec(bytes.into_inner()),
+            original_ext: "png".into(),
+            fetch_duration: Duration::from_millis(4),
+        };
+        let options = EncodeOptions {
+            transform: TransformOptions {
+                split_double_page: true,
+                direction: Direction::Ltr,
+                ..TransformOptions::default()
+            },
+            ..encode_options(ImageFormat::Webp)
+        };
+
+        let batch = encode::encode_images(raw, options).unwrap();
+
+        assert_eq!(batch.source_index, 7);
+        assert_eq!(batch.images.len(), 2);
+        assert!(batch.images[0].parsed_data.is_cover);
+        assert!(!batch.images[1].parsed_data.is_cover);
+        assert!(batch.images[0].stats.input_bytes > 0);
+        assert_eq!(batch.images[1].stats.input_bytes, 0);
     }
 }

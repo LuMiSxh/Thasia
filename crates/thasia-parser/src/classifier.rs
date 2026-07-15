@@ -39,26 +39,22 @@ pub enum ComponentKind {
 // Anchored, case-insensitive. Each pattern is intentionally narrow — false
 // positives are far more harmful than false negatives because the assembly
 // phase has fallbacks (depth_mapping, natord-position).
-static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?i)v(?:ol(?:ume)?)?[ ._-]*(\d+)$").expect("valid volume regex")
-});
-static CHAPTER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?i)c(?:h(?:apter)?)?[ ._-]*(\d+(?:\.\d+)?)$").expect("valid chapter regex")
-});
-static PAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?i)p(?:age)?[ ._-]*(\d+(?:\.\d+)?)$").expect("valid page regex")
-});
-static HAKUNEKO_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+(?:\.\d+)?)$").expect("valid hakuneko regex"));
-static SPREAD_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)[_-](\d+)$").expect("valid spread regex"));
-static PURE_NUM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+(?:\.\d+)?)$").expect("valid pure number regex"));
+static VOLUME_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(?i)v(?:ol(?:ume)?)?[ ._-]*(\d+)$").ok());
+static CHAPTER_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(?i)c(?:h(?:apter)?)?[ ._-]*(\d+(?:\.\d+)?)$").ok());
+static PAGE_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(?i)p(?:age)?[ ._-]*(\d+(?:\.\d+)?)$").ok());
+static HAKUNEKO_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+(?:\.\d+)?)$").ok());
+static SPREAD_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^(\d+)[_-](\d+)$").ok());
+static PURE_NUM_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(\d+(?:\.\d+)?)$").ok());
 /// Permissive fallback for filenames whose stem ends with a number: `bonus_002`,
 /// `chapter-end-007`, `intro1`. Avoids forcing every weirdly-named file into
 /// natord-fallback when there's an obvious trailing page number.
-static TRAILING_NUM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)$").expect("valid trailing number regex"));
+static TRAILING_NUM_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)$").ok());
 
 /// Classify one path component. Patterns are checked in priority order, most
 /// specific first. The first match wins; further patterns are not tried.
@@ -74,17 +70,17 @@ pub fn classify(component: &str, kind: ComponentKind) -> Component {
         return Component::Cover;
     }
 
-    if let Some(c) = VOLUME_RE.captures(s)
+    if let Some(c) = VOLUME_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<u32>()
     {
         return Component::VolumeMarker(n);
     }
-    if let Some(c) = CHAPTER_RE.captures(s)
+    if let Some(c) = CHAPTER_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<f32>()
     {
         return Component::ChapterMarker(n);
     }
-    if let Some(c) = PAGE_RE.captures(s)
+    if let Some(c) = PAGE_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<f32>()
     {
         return Component::PageMarker(n);
@@ -93,7 +89,7 @@ pub fn classify(component: &str, kind: ComponentKind) -> Component {
     // HakunekoFolder only fires for directories — for filenames the same shape
     // `001-002` is ambiguous (could be a chapter range) so we treat it as Noise.
     if kind == ComponentKind::Directory
-        && let Some(c) = HAKUNEKO_RE.captures(s)
+        && let Some(c) = HAKUNEKO_RE.as_ref().and_then(|regex| regex.captures(s))
     {
         let v = c[1].parse::<u32>().ok();
         let ch = c[2].parse::<f32>().ok();
@@ -105,13 +101,13 @@ pub fn classify(component: &str, kind: ComponentKind) -> Component {
     // Spread only fires for filenames — `001_002` as a directory name is too
     // ambiguous to classify.
     if kind == ComponentKind::Filename
-        && let Some(c) = SPREAD_RE.captures(s)
+        && let Some(c) = SPREAD_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<f32>()
     {
         return Component::Spread(n);
     }
 
-    if let Some(c) = PURE_NUM_RE.captures(s)
+    if let Some(c) = PURE_NUM_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<f32>()
     {
         return Component::PureNumber(n);
@@ -121,7 +117,7 @@ pub fn classify(component: &str, kind: ComponentKind) -> Component {
     // catches things like `bonus_007` or `chapter-end-12` without polluting
     // directory classification.
     if kind == ComponentKind::Filename
-        && let Some(c) = TRAILING_NUM_RE.captures(s)
+        && let Some(c) = TRAILING_NUM_RE.as_ref().and_then(|regex| regex.captures(s))
         && let Ok(n) = c[1].parse::<f32>()
     {
         return Component::PageMarker(n);

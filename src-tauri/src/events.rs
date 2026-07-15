@@ -18,7 +18,7 @@ pub struct VolumeStartEvent {
     pub total_volumes: u32,
 }
 
-/// Emitted after each image is encoded and written.
+/// Emitted after each source page is processed.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct ImageProgressEvent {
     pub volume_num: u32,
@@ -41,9 +41,17 @@ pub struct ImageProgressEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct VolumeCompleteEvent {
     pub volume_num: u32,
-    pub success: bool,
+    pub status: VolumeStatus,
     pub error: Option<String>,
     pub output_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeStatus {
+    Completed,
+    Failed,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -53,9 +61,17 @@ pub struct ConversionOutput {
     pub path: String,
 }
 
-/// Emitted when all volumes are done.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-pub struct ConversionCompleteEvent {
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversionStatus {
+    Completed,
+    CompletedWithFailures,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConversionSummary {
+    pub status: ConversionStatus,
     pub successful: u32,
     pub failed: u32,
     pub duration_secs: f64,

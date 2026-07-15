@@ -9,7 +9,7 @@ const MAX_CUSTOM_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Materialize the final ordered page list for one VolumeEdit by looking each
 /// PageEditEntry up in the scan map or constructing a custom-path entry.
-pub(crate) fn resolve_edit_pages(
+pub(crate) async fn resolve_edit_pages(
     edit: &VolumeEdit,
     scan_map: &BTreeMap<u32, Vec<ParsedImage>>,
 ) -> ConvertResult<Vec<ParsedImage>> {
@@ -26,17 +26,25 @@ pub(crate) fn resolve_edit_pages(
                 source_volume_num,
             } => {
                 let src_vol = source_volume_num.unwrap_or(edit.volume_num);
-                if let Some(page) = scan_map
+                let page = scan_map
                     .get(&src_vol)
                     .and_then(|v| v.get(*page_index as usize))
-                {
-                    final_pages.push(page.clone());
-                }
+                    .ok_or(ConvertError::MissingOriginalPage {
+                        volume_num: src_vol,
+                        page_index: *page_index,
+                    })?;
+                final_pages.push(page.clone());
             }
             PageEditSource::Custom { path } => {
-                final_pages.push(custom_page(edit.volume_num, final_pages.len(), path)?);
+                final_pages.push(custom_page(edit.volume_num, final_pages.len(), path).await?);
             }
         }
+    }
+
+    if final_pages.is_empty() {
+        return Err(ConvertError::EmptyVolume {
+            volume_num: edit.volume_num,
+        });
     }
 
     for (i, page) in final_pages.iter_mut().enumerate() {
@@ -45,9 +53,9 @@ pub(crate) fn resolve_edit_pages(
     Ok(final_pages)
 }
 
-fn custom_page(volume_num: u32, page_index: usize, path: &str) -> ConvertResult<ParsedImage> {
+async fn custom_page(volume_num: u32, page_index: usize, path: &str) -> ConvertResult<ParsedImage> {
     let path = PathBuf::from(path);
-    validate_custom_image_path(&path)?;
+    validate_custom_image_path(&path).await?;
     let relative_path = path
         .file_name()
         .unwrap_or_default()
@@ -68,16 +76,19 @@ fn custom_page(volume_num: u32, page_index: usize, path: &str) -> ConvertResult<
     })
 }
 
-fn validate_custom_image_path(path: &Path) -> ConvertResult<()> {
+async fn validate_custom_image_path(path: &Path) -> ConvertResult<()> {
     if !LocalSource::is_supported_image_path(path) {
         return Err(ConvertError::UnsupportedCustomImage {
             path: path.to_path_buf(),
         });
     }
-    let metadata = std::fs::metadata(path).map_err(|source| ConvertError::CustomImageMetadata {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let metadata =
+        tokio::fs::metadata(path)
+            .await
+            .map_err(|source| ConvertError::CustomImageMetadata {
+                path: path.to_path_buf(),
+                source,
+            })?;
     if !metadata.is_file() {
         return Err(ConvertError::CustomImageNotFile {
             path: path.to_path_buf(),

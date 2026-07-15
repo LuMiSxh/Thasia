@@ -1,9 +1,20 @@
 <script lang="ts">
     import { onDestroy, onMount } from 'svelte';
     import { goto } from '$app/navigation';
+    import { resolve } from '$app/paths';
     import { dev } from '$app/environment';
     import { fade, fly } from 'svelte/transition';
-    import { Alert, Badge, Button, SegmentedControl, slideUp } from 'anasthasia';
+    import {
+        Alert,
+        Badge,
+        Button,
+        Card,
+        EmptyState,
+        Panel,
+        SegmentedControl,
+        Spinner,
+        slideUp,
+    } from 'anasthasia';
     import {
         IconBook2,
         IconPlayerPlay,
@@ -24,8 +35,6 @@
     let activeTab = $state<'catalog' | 'server'>('catalog');
     let convertAfter = $state(false);
     let detailError = $state('');
-    let loadMoreSentinel = $state<HTMLDivElement>();
-    let loadMoreObserver: IntersectionObserver | undefined;
     let statusUnlisten: (() => void) | undefined;
 
     onMount(async () => {
@@ -39,24 +48,20 @@
     });
 
     onDestroy(() => {
-        loadMoreObserver?.disconnect();
         statusUnlisten?.();
     });
 
-    $effect(() => {
-        loadMoreObserver?.disconnect();
-        if (!loadMoreSentinel) return;
-
-        loadMoreObserver = new IntersectionObserver(
+    function observeLoadMore(element: HTMLDivElement) {
+        const observer = new IntersectionObserver(
             ([entry]) => {
                 if (entry?.isIntersecting) void loadMore();
             },
             { rootMargin: '420px 0px' }
         );
-        loadMoreObserver.observe(loadMoreSentinel);
+        observer.observe(element);
 
-        return () => loadMoreObserver?.disconnect();
-    });
+        return () => observer.disconnect();
+    }
 
     async function loadSources() {
         store.error = '';
@@ -153,7 +158,11 @@
             detailError = '';
             store.resetSelection();
             store.downloading = false;
-            await goto(`/convert?source=discovery&name=${encodeURIComponent(title)}`);
+            await goto(
+                resolve(
+                    `/convert?source=discovery&name=${encodeURIComponent(title)}` as `/convert?${string}`
+                )
+            );
             return;
         }
         store.downloading = false;
@@ -193,6 +202,37 @@
     }
 </script>
 
+{#snippet unavailableIcon()}
+    {#if runtime.state === 'not_installed'}
+        <IconServer size={24} />
+    {:else}
+        <IconSearch size={24} />
+    {/if}
+{/snippet}
+
+{#snippet unavailableActions()}
+    {#if runtime.state !== 'not_installed'}
+        <Button variant="primary" onclick={startServer}>
+            <IconPlayerPlay size={15} /> Start server
+        </Button>
+    {/if}
+    <Button variant="secondary" onclick={() => (activeTab = 'server')}>
+        <IconSettings size={15} /> Server setup
+    </Button>
+{/snippet}
+
+{#snippet searchIcon()}
+    <IconSearch size={22} />
+{/snippet}
+
+{#snippet searchingIcon()}
+    <Spinner label="Searching source catalog" />
+{/snippet}
+
+{#snippet selectedTitleIcon()}
+    <IconBook2 size={22} />
+{/snippet}
+
 <div class="flex h-full flex-col">
     <div
         class="flex flex-shrink-0 items-center justify-between gap-4 border-b border-anasthasia-border px-6 py-4"
@@ -226,58 +266,44 @@
         {:else}
             <div class="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5" in:slideUp>
                 {#if runtime.state !== 'ready'}
-                    <div
-                        class="flex min-h-96 flex-col items-center justify-center gap-4 rounded-xl border border-anasthasia-border bg-anasthasia-surface px-6 text-center"
-                    >
-                        <div
-                            class="flex h-12 w-12 items-center justify-center rounded-xl border border-anasthasia-border bg-anasthasia-bg text-anasthasia-muted"
-                        >
-                            {#if runtime.state === 'not_installed'}
-                                <IconServer size={22} />
-                            {:else}
-                                <IconSearch size={22} />
-                            {/if}
-                        </div>
-                        <div>
-                            <h2 class="text-lg font-bold">Discovery is not ready</h2>
-                            <p class="mt-1 max-w-md text-sm text-anasthasia-muted">
-                                Install and start Suwayomi-Server here, then search source catalogs
-                                without leaving Discover.
-                            </p>
-                        </div>
-                        <div class="flex flex-wrap justify-center gap-2">
-                            {#if runtime.state !== 'not_installed'}
-                                <Button variant="primary" onclick={startServer}>
-                                    <IconPlayerPlay size={15} /> Start server
-                                </Button>
-                            {/if}
-                            <Button variant="secondary" onclick={() => (activeTab = 'server')}>
-                                <IconSettings size={15} /> Server setup
-                            </Button>
-                        </div>
-                    </div>
+                    <EmptyState
+                        class="min-h-96"
+                        title={runtime.state === 'not_installed'
+                            ? 'Set up Discover'
+                            : 'Start the discovery server'}
+                        description={runtime.state === 'not_installed'
+                            ? 'Install the local Suwayomi service, then choose a source catalog to search.'
+                            : 'The local discovery service must be running before source catalogs can be searched.'}
+                        icon={unavailableIcon}
+                        actions={unavailableActions}
+                    />
                 {:else}
                     <div class="mx-auto flex w-full max-w-[100rem] flex-col gap-4">
-                        <div
-                            class="flex flex-col gap-4 rounded-xl border border-anasthasia-border bg-anasthasia-surface px-4 py-4"
+                        <Panel
+                            label="Catalog"
+                            title="Search a source"
+                            headingLevel={2}
+                            animate={false}
                         >
-                            <SourcePicker
-                                sources={store.sources}
-                                selectedSourceId={store.selectedSourceId}
-                                onSelect={(id) => {
-                                    store.selectedSourceId = id;
-                                    store.resetResults();
-                                }}
-                                onRefresh={loadSources}
-                            />
-                            <SearchBar
-                                query={store.query}
-                                disabled={!store.selectedSourceId}
-                                searching={store.searching}
-                                onQuery={(value) => (store.query = value)}
-                                onSearch={search}
-                            />
-                        </div>
+                            <div class="flex flex-col gap-4">
+                                <SourcePicker
+                                    sources={store.sources}
+                                    selectedSourceId={store.selectedSourceId}
+                                    onSelect={(id) => {
+                                        store.selectedSourceId = id;
+                                        store.resetResults();
+                                    }}
+                                    onRefresh={loadSources}
+                                />
+                                <SearchBar
+                                    query={store.query}
+                                    disabled={!store.selectedSourceId}
+                                    searching={store.searching}
+                                    onQuery={(value) => (store.query = value)}
+                                    onSearch={search}
+                                />
+                            </div>
+                        </Panel>
 
                         {#if store.error}
                             <Alert variant="danger" title="Discovery failed">{store.error}</Alert>
@@ -285,9 +311,9 @@
 
                         {#if store.results.length > 0}
                             <ResultGrid results={store.results} onPick={pickSeries} />
-                            <div
-                                bind:this={loadMoreSentinel}
-                                class="rounded-xl border border-anasthasia-border bg-anasthasia-surface px-4 py-3 text-center text-sm text-anasthasia-muted"
+                            <Card
+                                {@attach observeLoadMore}
+                                class="px-4 py-3 text-center text-sm text-anasthasia-muted"
                             >
                                 {#if store.loadingMore}
                                     Loading more results…
@@ -298,13 +324,21 @@
                                 {:else}
                                     No more results
                                 {/if}
-                            </div>
+                            </Card>
+                        {:else if store.searching}
+                            <EmptyState
+                                title="Searching source catalog"
+                                description="Results will appear here as soon as the source responds."
+                                icon={searchingIcon}
+                            />
                         {:else}
-                            <div
-                                class="rounded-xl border border-dashed border-anasthasia-border px-4 py-10 text-center text-sm text-anasthasia-muted"
-                            >
-                                No results yet.
-                            </div>
+                            <EmptyState
+                                title={store.query.trim() ? 'No titles found' : 'Search a source'}
+                                description={store.query.trim()
+                                    ? 'Try a shorter title or choose another source catalog.'
+                                    : 'Enter a manga title to search the selected catalog.'}
+                                icon={searchIcon}
+                            />
                         {/if}
                     </div>
                 {/if}
@@ -332,16 +366,12 @@
                         />
                     </div>
                 {:else}
-                    <div
-                        class="flex min-h-full flex-col items-center justify-center gap-3 text-center text-sm text-anasthasia-muted"
-                    >
-                        <div
-                            class="flex h-11 w-11 items-center justify-center rounded-xl border border-anasthasia-border bg-anasthasia-surface"
-                        >
-                            <IconBook2 size={20} />
-                        </div>
-                        <div>Select a title to inspect chapters.</div>
-                    </div>
+                    <EmptyState
+                        class="min-h-full border-0 bg-transparent"
+                        title="No title selected"
+                        description="Choose a search result to inspect chapters and download options."
+                        icon={selectedTitleIcon}
+                    />
                 {/if}
             </aside>
         {/if}

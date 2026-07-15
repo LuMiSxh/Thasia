@@ -11,6 +11,7 @@ const COLOR_ENHANCE = {
     strong: 'Strong',
 } as const;
 const SHARPEN = { off: 'Off', mild: 'Mild' } as const;
+const QUALITY_PROFILE = { high: 'High', balanced: 'Balanced', compact: 'Compact' } as const;
 
 export function buildConvertOptions(wizard: WizardStore): ConvertOptions {
     return {
@@ -18,6 +19,7 @@ export function buildConvertOptions(wizard: WizardStore): ConvertOptions {
         output_name: wizard.outputName,
         create_directory: wizard.createDirectory,
         image_format: IMAGE_FORMAT[wizard.imageFormat],
+        quality_profile: QUALITY_PROFILE[wizard.qualityProfile],
         max_width: wizard.maxWidth,
         force_reencode: wizard.forceReencode,
         clean_tones: wizard.cleanTones,

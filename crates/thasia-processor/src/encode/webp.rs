@@ -6,7 +6,7 @@ use super::grayscale::ImageTone;
 use crate::{ProcessorError, Result};
 use tracing::trace;
 
-pub fn auto_tune_webp(img: &image::DynamicImage, tone: ImageTone) -> f32 {
+fn auto_tune_webp(img: &image::DynamicImage, tone: ImageTone) -> f32 {
     let pixels = img.width() as u64 * img.height() as u64;
 
     let mut quality = if pixels < WEBP_TINY_THRESHOLD {
@@ -33,7 +33,7 @@ pub fn auto_tune_webp(img: &image::DynamicImage, tone: ImageTone) -> f32 {
     quality
 }
 
-pub fn convert_to_webp(img: &image::DynamicImage, tone: ImageTone) -> Result<Vec<u8>> {
+pub(crate) fn convert_to_webp(img: &image::DynamicImage, tone: ImageTone) -> Result<Vec<u8>> {
     use ::webp::{Encoder, WebPConfig};
 
     let quality = auto_tune_webp(img, tone);
@@ -44,7 +44,8 @@ pub fn convert_to_webp(img: &image::DynamicImage, tone: ImageTone) -> Result<Vec
         w, h, quality, tone
     );
 
-    let mut config = WebPConfig::new().unwrap();
+    let mut config =
+        WebPConfig::new().map_err(|error| ProcessorError::webp_encode(format!("{error:?}")))?;
     config.quality = quality;
     config.method = 6;
     config.thread_level = 0;

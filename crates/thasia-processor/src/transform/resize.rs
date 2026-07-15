@@ -11,9 +11,9 @@ pub(super) fn resize_max_width(img: &mut DynamicImage, max_width: u32) {
     let to_linear = build_lut(super::srgb_to_linear);
     let to_srgb = build_lut(super::linear_to_srgb);
 
-    apply_lut(img, &to_linear, false);
+    apply_lut(img, &to_linear);
     *img = img.resize_exact(max_width, new_height, image::imageops::FilterType::Lanczos3);
-    apply_lut(img, &to_srgb, false);
+    apply_lut(img, &to_srgb);
 }
 
 fn build_lut(f: fn(f32) -> f32) -> [u8; 256] {
@@ -24,7 +24,7 @@ fn build_lut(f: fn(f32) -> f32) -> [u8; 256] {
     lut
 }
 
-fn apply_lut(img: &mut DynamicImage, lut: &[u8; 256], skip_alpha: bool) {
+fn apply_lut(img: &mut DynamicImage, lut: &[u8; 256]) {
     match img {
         DynamicImage::ImageRgb8(buf) => {
             for c in buf.as_flat_samples_mut().samples.iter_mut() {
@@ -36,9 +36,6 @@ fn apply_lut(img: &mut DynamicImage, lut: &[u8; 256], skip_alpha: bool) {
                 px[0] = lut[px[0] as usize];
                 px[1] = lut[px[1] as usize];
                 px[2] = lut[px[2] as usize];
-                if !skip_alpha {
-                    px[3] = lut[px[3] as usize];
-                }
             }
         }
         DynamicImage::ImageLuma8(buf) => {

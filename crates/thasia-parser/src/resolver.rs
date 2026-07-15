@@ -36,7 +36,7 @@ impl Resolver {
         Self { config }
     }
 
-    /// Resolve a single image. Returns Ok even when no page number could be
+    /// Resolve a single image. When no page number can be extracted,
     /// extracted — the batch resolver assigns a fallback. If you have many
     /// images, prefer `resolve_batch` so siblings get a consistent natord-based
     /// ordering when filenames are unparseable.
@@ -134,13 +134,16 @@ impl Resolver {
             };
         }
 
-        let Some((filename_full, dirs)) = components.split_last() else {
-            return PartialFields {
-                volume: None,
-                chapter: None,
-                page: None,
-                is_cover: false,
-            };
+        let (filename_full, dirs) = match components.split_last() {
+            Some(parts) => parts,
+            None => {
+                return PartialFields {
+                    volume: None,
+                    chapter: None,
+                    page: None,
+                    is_cover: false,
+                };
+            }
         };
         // Strip extension from the filename for classification.
         let filename_stem = Path::new(filename_full)

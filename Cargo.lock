@@ -4901,9 +4901,9 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
 name = "tauri"
-version = "2.11.2"
+version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "437404997acf375d85f1177afa7e11bb971f274ed6a7b83a2a3e339015f4cc28"
+checksum = "b93bd86d231f0a8138f11a02a584769fe4b703dc36ae133d783228dbc4801405"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5299,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "thasia"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs 5.0.1",
  "ordered-float",
@@ -5331,7 +5331,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "miette",
  "serde",
@@ -5341,19 +5341,21 @@ dependencies = [
 
 [[package]]
 name = "thasia-packager"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "async_zip",
  "epub-builder",
+ "tempfile",
  "thasia-core",
  "thiserror 2.0.18",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "thasia-parser"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "natord",
  "regex",
@@ -5363,7 +5365,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-processor"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "avif-decode",
@@ -5382,7 +5384,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-source"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "flate2",

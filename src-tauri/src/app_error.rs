@@ -99,6 +99,7 @@ impl From<SourceError> for AppError {
             SourceError::Http(_) => "thasia::source::http",
             SourceError::Json(_) => "thasia::source::json",
             SourceError::Zip(_) => "thasia::source::zip",
+            SourceError::WalkDir(_) => "thasia::source::walk_dir",
             SourceError::Archive(_) => "thasia::source::archive",
             SourceError::Suwayomi(_) => "thasia::source::suwayomi",
         };
@@ -118,6 +119,7 @@ impl From<StateError> for AppError {
             StateError::Json(error) => error.into(),
             StateError::Core(error) => error.into(),
             StateError::Source(error) => error.into(),
+            StateError::Join(error) => error.into(),
         }
     }
 }
