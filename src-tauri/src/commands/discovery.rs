@@ -37,7 +37,7 @@ pub async fn set_discovery_settings(
     mut settings: DiscoverySettings,
     state: State<'_, DiscoveryState>,
 ) -> CommandResult<()> {
-    settings.extension_repos = validate_extension_repos(settings.extension_repos)?;
+    settings.extension_stores = validate_extension_stores(settings.extension_stores)?;
     settings.download_dir = settings
         .download_dir
         .map(|path| path.trim().to_string())
@@ -55,29 +55,36 @@ pub async fn set_discovery_settings(
     Ok(())
 }
 
-fn validate_extension_repos(repositories: Vec<String>) -> CommandResult<Vec<String>> {
-    if repositories.len() > 20 {
+fn validate_extension_stores(stores: Vec<String>) -> CommandResult<Vec<String>> {
+    if stores.len() > 20 {
         return Err(AppError::Message {
-            message: "At most 20 extension repositories can be configured".into(),
+            message: "At most 20 extension stores can be configured".into(),
         });
     }
 
-    let mut normalized = Vec::with_capacity(repositories.len());
-    for repository in repositories {
-        let repository = repository.trim();
-        if repository.is_empty() {
+    let mut normalized = Vec::with_capacity(stores.len());
+    for store in stores {
+        let store = store.trim();
+        if store.is_empty() {
             continue;
         }
-        let parsed = url::Url::parse(repository).map_err(|_| AppError::Message {
-            message: format!("Invalid extension repository URL: {repository}"),
+        let parsed = url::Url::parse(store).map_err(|_| AppError::Message {
+            message: format!("Invalid extension store URL: {store}"),
         })?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(AppError::Message {
-                message: format!("Extension repository must use HTTP or HTTPS: {repository}"),
+                message: format!("Extension store must use HTTP or HTTPS: {store}"),
             });
         }
-        if !normalized.iter().any(|existing| existing == repository) {
-            normalized.push(repository.to_string());
+        if parsed.path().ends_with("index.min.json") {
+            return Err(AppError::Message {
+                message: format!(
+                    "Legacy extension repositories are not supported by Suwayomi-Server v2.4+; use the store's index.pb or index.json instead: {store}"
+                ),
+            });
+        }
+        if !normalized.iter().any(|existing| existing == store) {
+            normalized.push(store.to_string());
         }
     }
     Ok(normalized)
@@ -618,4 +625,39 @@ fn hakuneko_dir_name(vol: u32, ch: f32) -> String {
 
 fn sanitize_file_name(value: &str) -> String {
     sanitize_filename_component(value).unwrap_or_else(|_| "download".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_extension_stores;
+
+    #[test]
+    fn legacy_index_min_json_is_rejected() {
+        let error = validate_extension_stores(vec![
+            "https://raw.githubusercontent.com/user/repo/index.min.json".into(),
+        ])
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("not supported by Suwayomi-Server v2.4+")
+        );
+    }
+
+    #[test]
+    fn pb_and_json_stores_are_accepted_and_deduplicated() {
+        let stores = validate_extension_stores(vec![
+            " https://example.test/a/index.pb ".into(),
+            "https://example.test/b/index.json".into(),
+            "https://example.test/a/index.pb".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            stores,
+            [
+                "https://example.test/a/index.pb",
+                "https://example.test/b/index.json"
+            ]
+        );
+    }
 }

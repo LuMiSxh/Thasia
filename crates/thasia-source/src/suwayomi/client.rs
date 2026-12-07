@@ -34,31 +34,58 @@ impl SuwayomiClient {
     }
 
     pub async fn list_extensions(&self) -> Result<Vec<ExtensionInfo>> {
-        let extensions: Vec<ExtensionRest> = self.rest_get("extension/list").await?;
-        Ok(extensions
+        let mutation = r#"
+            mutation FetchExtensions {
+                fetchExtensions(input: {}) {
+                    extensions {
+                        pkgName
+                        name
+                        lang
+                        versionName
+                        isInstalled
+                    }
+                }
+            }
+        "#;
+        let resp: FetchExtensionsResponse = self.query(mutation, None).await?;
+        Ok(resp
+            .fetch_extensions
+            .extensions
             .into_iter()
             .map(|e| ExtensionInfo {
-                pkg_name: e.package_name,
+                pkg_name: e.pkg_name,
                 name: e.name,
-                lang: e.lang,
-                version_name: e.version_name,
-                installed: e.installed,
+                lang: Some(e.lang),
+                version_name: Some(e.version_name),
+                installed: e.is_installed,
             })
             .collect())
     }
 
     pub async fn install_extension(&self, pkg: &str) -> Result<()> {
-        validate_extension_package(pkg)?;
-        self.rest_status(&format!("extension/install/{pkg}"))
-            .await?;
-        Ok(())
+        self.update_extension(pkg, "install").await
     }
 
     pub async fn uninstall_extension(&self, pkg: &str) -> Result<()> {
-        validate_extension_package(pkg)?;
-        self.rest_status(&format!("extension/uninstall/{pkg}"))
-            .await?;
-        Ok(())
+        self.update_extension(pkg, "uninstall").await
+    }
+
+    async fn update_extension(&self, pkg: &str, action: &str) -> Result<()> {
+        let mutation = r#"
+            mutation UpdateExtension($id: String!, $patch: UpdateExtensionPatchInput!) {
+                updateExtension(input: { id: $id, patch: $patch }) {
+                    extension {
+                        pkgName
+                    }
+                }
+            }
+        "#;
+        let vars = serde_json::json!({ "id": pkg, "patch": { action: true } });
+        let resp: UpdateExtensionResponse = self.query(mutation, Some(vars)).await?;
+        resp.update_extension
+            .extension
+            .map(|_| ())
+            .ok_or_else(|| SourceError::suwayomi(format!("Unknown extension: {pkg}")))
     }
 
     pub async fn list_sources(&self) -> Result<Vec<SourceInfo>> {
@@ -364,28 +391,6 @@ impl SuwayomiClient {
         })
     }
 
-    async fn rest_get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let text = self.rest_status(path).await?;
-        Ok(serde_json::from_str(&text)?)
-    }
-
-    async fn rest_status(&self, path: &str) -> Result<String> {
-        let url = format!("{}/{}", self.base_url, path.trim_start_matches('/'));
-        let response = self.http.get(url).send().await?;
-
-        let status = response.status();
-        let text = response.text().await?;
-
-        if !status.is_success() && !status.is_redirection() {
-            return Err(SourceError::suwayomi(format!(
-                "Suwayomi REST error ({}): {}",
-                status, text
-            )));
-        }
-
-        Ok(text)
-    }
-
     fn absolute_url(&self, url: Option<String>) -> Option<String> {
         let url = url?;
         if url.starts_with("http://") || url.starts_with("https://") {
@@ -399,17 +404,6 @@ impl SuwayomiClient {
     }
 }
 
-fn validate_extension_package(package: &str) -> Result<()> {
-    if package.is_empty()
-        || !package
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
-        return Err(SourceError::suwayomi("Invalid extension package name"));
-    }
-    Ok(())
-}
-
 #[derive(Deserialize)]
 struct GqlResponse<T> {
     data: Option<T>,
@@ -418,15 +412,34 @@ struct GqlResponse<T> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExtensionRest {
-    #[serde(rename = "pkgName", alias = "pkg")]
-    package_name: String,
+struct FetchExtensionsResponse {
+    fetch_extensions: ExtensionListGql,
+}
+
+#[derive(Deserialize)]
+struct ExtensionListGql {
+    extensions: Vec<ExtensionGql>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionGql {
+    pkg_name: String,
     name: String,
-    lang: Option<String>,
-    #[serde(alias = "version")]
-    version_name: Option<String>,
-    #[serde(rename = "isInstalled", alias = "installed", default)]
-    installed: bool,
+    lang: String,
+    version_name: String,
+    is_installed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateExtensionResponse {
+    update_extension: UpdateExtensionPayload,
+}
+
+#[derive(Deserialize)]
+struct UpdateExtensionPayload {
+    extension: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -623,10 +636,7 @@ async fn error_for_status_with_body(response: reqwest::Response) -> Result<reqwe
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        image_extension, matches_image_signature, parse_volume_from_name,
-        validate_extension_package,
-    };
+    use super::{image_extension, matches_image_signature, parse_volume_from_name};
 
     #[test]
     fn parse_volume_from_name_cases() {
@@ -667,12 +677,5 @@ mod tests {
             b"<html>not an image</html>",
             "jpg"
         ));
-    }
-
-    #[test]
-    fn extension_package_name_cannot_change_the_request_path() {
-        assert!(validate_extension_package("eu.kanade.extension.en.example").is_ok());
-        assert!(validate_extension_package("../settings").is_err());
-        assert!(validate_extension_package("pkg/name").is_err());
     }
 }

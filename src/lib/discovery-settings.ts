@@ -7,7 +7,7 @@ export const DEFAULT_DISCOVERY_SETTINGS: DiscoverySettings = {
     autoStart: false,
     lastUpdateCheck: null,
     downloadDir: null,
-    extensionRepos: ['https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json'],
+    extensionStores: ['https://github.com/keiyoushi/extensions/raw/repo/index.pb'],
 };
 
 export async function loadDiscoverySettings(): Promise<DiscoverySettings> {

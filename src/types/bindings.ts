@@ -163,7 +163,7 @@ export type DiscoverySettings = {
 	autoStart: boolean,
 	lastUpdateCheck: string | null,
 	downloadDir?: string | null,
-	extensionRepos?: string[],
+	extensionStores?: string[],
 };
 
 export type DownloadCompleteEvent = {
@@ -297,11 +297,11 @@ export type PipelineStepEffects = {
 };
 
 // AVIF quality and size trade-off.
-export type QualityProfile =
+export type QualityProfile = 
 // Preserve fine linework and gradients, at the cost of larger files.
-"High" |
+"High" | 
 // Moderate quality and file size.
-"Balanced" |
+"Balanced" | 
 // Prefer smaller files when some visible loss is acceptable.
 "Compact";
 
@@ -413,3 +413,4 @@ function makeEvent<T>(name: string) {
 
     return Object.assign(fn, base);
 }
+

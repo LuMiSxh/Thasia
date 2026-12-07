@@ -7,6 +7,19 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-07
+
+### Changed
+
+- Discovery now configures Suwayomi extension stores instead of legacy extension repositories. Both Mihon Extension Store formats, `index.pb` and `index.json`, are supported, and the default Keiyoushi store is `https://github.com/keiyoushi/extensions/raw/repo/index.pb`.
+- Extension listing, installation, and removal use Suwayomi's GraphQL extension API instead of the legacy REST endpoints.
+- The release workflow uses pnpm 12.26.0 to match the project's package manager.
+
+### Fixed
+
+- Suwayomi-Server v2.4 and newer now load the configured extensions again. Thasia previously wrote the removed `extensionRepos` setting, which left the server with no extension stores.
+- Saved Keiyoushi `index.min.json` repositories are migrated to the current store automatically, and adding a legacy `index.min.json` URL now shows an explanation instead of silently yielding no extensions.
+
 ## [0.6.0] - 2026-07-15
 
 ### Added

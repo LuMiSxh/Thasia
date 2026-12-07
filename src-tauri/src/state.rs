@@ -17,8 +17,13 @@ use thiserror::Error;
 use tokio::sync::{Mutex, RwLock as AsyncRwLock};
 use tokio::task::JoinHandle;
 
-pub const DEFAULT_EXTENSION_REPO: &str =
-    "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json";
+pub const DEFAULT_EXTENSION_STORE: &str =
+    "https://github.com/keiyoushi/extensions/raw/repo/index.pb";
+
+const LEGACY_KEIYOUSHI_REPOS: [&str; 2] = [
+    "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json",
+    "https://github.com/keiyoushi/extensions/raw/repo/index.min.json",
+];
 
 /// One scan-volume group: (sequential scan index, ordered pages).
 pub type ScanGroups = Vec<(u32, Vec<ParsedImage>)>;
@@ -46,8 +51,8 @@ pub struct DiscoverySettings {
     pub last_update_check: Option<String>,
     #[serde(default)]
     pub download_dir: Option<String>,
-    #[serde(default = "default_extension_repos")]
-    pub extension_repos: Vec<String>,
+    #[serde(default = "default_extension_stores")]
+    pub extension_stores: Vec<String>,
 }
 
 impl Default for DiscoverySettings {
@@ -58,7 +63,7 @@ impl Default for DiscoverySettings {
             auto_start: false,
             last_update_check: None,
             download_dir: None,
-            extension_repos: default_extension_repos(),
+            extension_stores: default_extension_stores(),
         }
     }
 }
@@ -142,17 +147,17 @@ impl DiscoveryState {
     }
 
     pub async fn prepare_suwayomi_config(&self) -> Result<(), StateError> {
-        let repos = {
+        let stores = {
             let settings = self.settings.read().await;
-            settings.extension_repos.clone()
+            settings.extension_stores.clone()
         };
-        write_server_conf(self.installer.data_dir().join("server.conf"), &repos).await
+        write_server_conf(self.installer.data_dir().join("server.conf"), &stores).await
     }
 }
 
 fn load_discovery_settings_file(path: &std::path::Path) -> DiscoverySettings {
     match std::fs::read_to_string(path) {
-        Ok(raw) => match serde_json::from_str(&raw) {
+        Ok(raw) => match parse_discovery_settings(&raw) {
             Ok(settings) => settings,
             Err(error) => {
                 tracing::warn!(%error, path = %path.display(), "ignoring invalid discovery settings");
@@ -167,19 +172,47 @@ fn load_discovery_settings_file(path: &std::path::Path) -> DiscoverySettings {
     }
 }
 
-fn default_extension_repos() -> Vec<String> {
-    vec![DEFAULT_EXTENSION_REPO.to_string()]
+fn default_extension_stores() -> Vec<String> {
+    vec![DEFAULT_EXTENSION_STORE.to_string()]
 }
 
-async fn write_server_conf(path: PathBuf, repos: &[String]) -> Result<(), StateError> {
+/// Parses persisted settings, upgrading the pre-v2.4 `extensionRepos` key and
+/// swapping legacy Keiyoushi `index.min.json` URLs for the current store.
+/// Done here rather than via serde attributes, which would split the
+/// generated TypeScript type into separate serialize and deserialize shapes.
+fn parse_discovery_settings(raw: &str) -> serde_json::Result<DiscoverySettings> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(object) = value.as_object_mut()
+        && !object.contains_key("extensionStores")
+        && let Some(legacy) = object.remove("extensionRepos")
+    {
+        object.insert("extensionStores".into(), legacy);
+    }
+    let mut settings: DiscoverySettings = serde_json::from_value(value)?;
+    let mut migrated: Vec<String> = Vec::with_capacity(settings.extension_stores.len());
+    for url in settings.extension_stores {
+        let url = if LEGACY_KEIYOUSHI_REPOS.contains(&url.trim()) {
+            DEFAULT_EXTENSION_STORE.to_string()
+        } else {
+            url
+        };
+        if !migrated.contains(&url) {
+            migrated.push(url);
+        }
+    }
+    settings.extension_stores = migrated;
+    Ok(settings)
+}
+
+async fn write_server_conf(path: PathBuf, stores: &[String]) -> Result<(), StateError> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    let repos = repos
+    let stores = stores
         .iter()
-        .map(|repo| repo.trim())
-        .filter(|repo| !repo.is_empty())
-        .map(|repo| format!("\"{}\"", repo.replace('\\', "\\\\").replace('"', "\\\"")))
+        .map(|store| store.trim())
+        .filter(|store| !store.is_empty())
+        .map(|store| format!("\"{}\"", store.replace('\\', "\\\\").replace('"', "\\\"")))
         .collect::<Vec<_>>()
         .join(", ");
     // KCEF (Chromium-based Cloudflare bypass) is enabled. Suwayomi initializes
@@ -197,7 +230,7 @@ async fn write_server_conf(path: PathBuf, repos: &[String]) -> Result<(), StateE
   autoDownloadNewChapters = false
   updateMangas = false
   globalUpdateInterval = 0
-  extensionRepos = [{repos}]
+  extensionStores = [{stores}]
 }}
 
 suwayomi {{
@@ -373,6 +406,43 @@ pub struct PipelinePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_keiyoushi_repos_migrate_to_the_index_pb_store() {
+        let raw = r#"{
+            "enabled": false,
+            "installedVersion": null,
+            "autoStart": false,
+            "lastUpdateCheck": null,
+            "extensionRepos": [
+                "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json",
+                "https://example.test/other/index.pb",
+                "https://github.com/keiyoushi/extensions/raw/repo/index.min.json"
+            ]
+        }"#;
+        let settings = parse_discovery_settings(raw).unwrap();
+        assert_eq!(
+            settings.extension_stores,
+            [
+                "https://github.com/keiyoushi/extensions/raw/repo/index.pb",
+                "https://example.test/other/index.pb"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn server_conf_configures_extension_stores_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.conf");
+        write_server_conf(path.clone(), &default_extension_stores())
+            .await
+            .unwrap();
+        let conf = std::fs::read_to_string(path).unwrap();
+        assert!(conf.contains(
+            r#"extensionStores = ["https://github.com/keiyoushi/extensions/raw/repo/index.pb"]"#
+        ));
+        assert!(!conf.contains("extensionRepos"));
+    }
 
     #[test]
     fn page_edit_entry_original_serializes_tagged() {
