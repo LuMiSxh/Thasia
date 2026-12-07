@@ -140,7 +140,12 @@ fn encode_gray(
     // Fast path: avoid allocating a luma buffer for RGB/RGBA images — use the
     // red channel as Y (exact for R=G=B grayscale; negligible error otherwise).
     if let Some(rgb) = img.as_rgb8() {
-        let planes = rgb.as_raw().chunks_exact(3).map(|p| [p[0], 128u8, 128u8]);
+        let planes = rgb
+            .as_raw()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| [p[0], 128u8, 128u8]);
         return encoder
             .encode_raw_planes_8_bit(
                 width,
