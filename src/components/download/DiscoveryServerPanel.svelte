@@ -145,25 +145,25 @@
         await persist({ ...settings, autoStart });
     }
 
-    function updateRepo(index: number, value: string) {
-        const extensionRepos = [...repoList()];
-        extensionRepos[index] = value;
-        settings = { ...settings, extensionRepos };
+    function updateStore(index: number, value: string) {
+        const extensionStores = [...storeList()];
+        extensionStores[index] = value;
+        settings = { ...settings, extensionStores };
     }
 
-    function addRepo() {
-        settings = { ...settings, extensionRepos: [...repoList(), ''] };
+    function addStore() {
+        settings = { ...settings, extensionStores: [...storeList(), ''] };
     }
 
-    async function removeRepo(index: number) {
-        const extensionRepos = repoList().filter((_, i) => i !== index);
-        await persist({ ...settings, extensionRepos });
+    async function removeStore(index: number) {
+        const extensionStores = storeList().filter((_, i) => i !== index);
+        await persist({ ...settings, extensionStores });
     }
 
-    async function resetRepos() {
+    async function resetStores() {
         await persist({
             ...settings,
-            extensionRepos: [...DEFAULT_DISCOVERY_SETTINGS.extensionRepos!],
+            extensionStores: [...DEFAULT_DISCOVERY_SETTINGS.extensionStores!],
         });
     }
 
@@ -208,8 +208,8 @@
         return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
     }
 
-    function repoList(): string[] {
-        return settings.extensionRepos ?? DEFAULT_DISCOVERY_SETTINGS.extensionRepos ?? [];
+    function storeList(): string[] {
+        return settings.extensionStores ?? DEFAULT_DISCOVERY_SETTINGS.extensionStores ?? [];
     }
 
     function formatLastChecked(raw: string | null | undefined): string {
@@ -342,31 +342,31 @@
                 <div class="border-b border-anasthasia-border bg-anasthasia-panel px-4 py-2.5">
                     <span
                         class="text-[10px] font-bold tracking-widest text-anasthasia-muted uppercase"
-                        >Extension repositories</span
+                        >Extension stores</span
                     >
                 </div>
                 <div class="flex flex-col gap-3 px-4 py-3">
                     <div class="text-xs leading-5 text-anasthasia-muted">
-                        Suwayomi no longer ships default extension repositories. Thasia starts with
-                        Keiyoushi, a community-maintained Mihon extension repository. Changes apply
-                        after restart.
+                        Suwayomi no longer ships default extension stores. Thasia starts with
+                        Keiyoushi, a community-maintained Mihon extension store. Both index.pb and
+                        index.json store URLs are supported. Changes apply after restart.
                     </div>
                     <div class="flex flex-col gap-2">
-                        {#each repoList() as repo, i (i)}
+                        {#each storeList() as store, i (i)}
                             <div class="flex gap-2">
                                 <input
                                     class="h-9 min-w-0 flex-1 rounded-lg border border-anasthasia-border bg-anasthasia-bg px-3 font-mono text-xs text-anasthasia-text transition-colors duration-150 outline-none placeholder:text-anasthasia-muted hover:border-anasthasia-accent/40 focus:border-anasthasia-accent/60"
-                                    placeholder="https://raw.githubusercontent.com/user/repo/index.min.json"
-                                    value={repo}
-                                    oninput={(event) => updateRepo(i, event.currentTarget.value)}
+                                    placeholder="https://example.com/extensions/index.pb"
+                                    value={store}
+                                    oninput={(event) => updateStore(i, event.currentTarget.value)}
                                     onblur={() => persist(settings)}
                                     onkeydown={(event) => {
                                         if (event.key === 'Enter') event.currentTarget.blur();
                                     }}
                                 />
                                 <button
-                                    onclick={() => removeRepo(i)}
-                                    aria-label="Remove extension repository"
+                                    onclick={() => removeStore(i)}
+                                    aria-label="Remove extension store"
                                     class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-anasthasia-border bg-anasthasia-bg text-anasthasia-muted transition-colors duration-150 hover:border-red-500/40 hover:text-red-400"
                                 >
                                     <IconX size={14} />
@@ -375,10 +375,10 @@
                         {/each}
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <Button variant="secondary" size="sm" onclick={addRepo}>
-                            <IconPlus size={14} /> Add repo
+                        <Button variant="secondary" size="sm" onclick={addStore}>
+                            <IconPlus size={14} /> Add store
                         </Button>
-                        <Button variant="ghost" size="sm" onclick={resetRepos}>
+                        <Button variant="ghost" size="sm" onclick={resetStores}>
                             <IconRefresh size={14} /> Reset default
                         </Button>
                     </div>
