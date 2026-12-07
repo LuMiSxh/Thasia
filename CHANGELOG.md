@@ -13,7 +13,6 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Discovery now configures Suwayomi extension stores instead of legacy extension repositories. Both Mihon Extension Store formats, `index.pb` and `index.json`, are supported, and the default Keiyoushi store is `https://github.com/keiyoushi/extensions/raw/repo/index.pb`.
 - Extension listing, installation, and removal use Suwayomi's GraphQL extension API instead of the legacy REST endpoints.
-- The release workflow uses pnpm 12.26.0 to match the project's package manager.
 
 ### Fixed
 
