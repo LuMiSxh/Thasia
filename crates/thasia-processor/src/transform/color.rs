@@ -15,12 +15,18 @@ pub(super) fn drop_opaque_alpha(img: &mut DynamicImage) {
         Some(rgba) => rgba,
         None => return,
     };
-    if !rgba.as_raw().chunks_exact(4).all(|px| px[3] == 255) {
+    if !rgba
+        .as_raw()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|px| px[3] == 255)
+    {
         return;
     }
     let (width, height) = rgba.dimensions();
     let mut raw = Vec::with_capacity(rgba.as_raw().len() / 4 * 3);
-    for px in rgba.as_raw().chunks_exact(4) {
+    for px in rgba.as_raw().as_chunks::<4>().0 {
         raw.extend_from_slice(&px[..3]);
     }
     let rgb = match image::RgbImage::from_raw(width, height, raw) {

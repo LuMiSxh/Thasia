@@ -4,3 +4,4 @@ target/
 .svelte-kit/
 node_modules/
 **/bindings.ts
+pnpm-lock.yaml
