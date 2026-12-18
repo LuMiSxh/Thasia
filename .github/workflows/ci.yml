@@ -1,0 +1,71 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+env:
+    CARGO_TERM_COLOR: always
+    CARGO_INCREMENTAL: '0'
+
+jobs:
+    validate:
+        name: Lint, check and test
+        permissions:
+            contents: read
+        runs-on: ubuntu-22.04
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v6
+
+            - name: Install system dependencies
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf nasm cmake lld
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+              with:
+                  version: 11.13.1
+
+            - name: Set up Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version: lts/*
+                  cache: 'pnpm'
+
+            - name: Install Rust stable
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: clippy,rustfmt
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Check frontend formatting and lint
+              run: |
+                  pnpm format:check
+                  pnpm lint
+
+            - name: Check and build frontend
+              run: |
+                  pnpm check
+                  pnpm build
+
+            - name: Check Rust formatting
+              run: cargo fmt --all --check
+
+            - name: Lint Rust
+              run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+            - name: Test Rust
+              run: cargo test --workspace --all-features --locked
