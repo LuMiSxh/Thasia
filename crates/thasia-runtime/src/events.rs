@@ -4,6 +4,21 @@ use serde::{Deserialize, Serialize};
 
 pub use thasia_source::suwayomi::RuntimeState;
 
+/// A volume the run will handle, known before any of them starts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlannedVolume {
+    pub volume_num: u32,
+    pub volume_name: String,
+    /// Source pages the volume will process.
+    pub total_pages: u32,
+}
+
+/// Emitted once, before the first volume, with every volume of the run in order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionPlanEvent {
+    pub volumes: Vec<PlannedVolume>,
+}
+
 /// Emitted when a volume starts converting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VolumeStartEvent {
@@ -53,6 +68,7 @@ pub enum VolumeStatus {
 /// Events emitted by `AppServices::convert`.
 #[derive(Debug, Clone)]
 pub enum ConversionEvent {
+    Planned(ConversionPlanEvent),
     VolumeStarted(VolumeStartEvent),
     ImageProgress(ImageProgressEvent),
     VolumeCompleted(VolumeCompleteEvent),

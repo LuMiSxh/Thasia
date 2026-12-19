@@ -16,8 +16,8 @@ use thasia_core::models::{
 };
 use thasia_runtime::ExtractProgress;
 use thasia_runtime::events::{
-    ConversionOutput, ConversionStatus, ConversionSummary, ImageProgressEvent, VolumeCompleteEvent,
-    VolumeStartEvent, VolumeStatus,
+    ConversionOutput, ConversionPlanEvent, ConversionStatus, ConversionSummary, ImageProgressEvent,
+    VolumeCompleteEvent, VolumeStartEvent, VolumeStatus,
 };
 use thasia_runtime::scan::ScanWarning;
 use thasia_runtime::settings::UserSettings;

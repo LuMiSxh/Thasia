@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::BTreeSet;
+use thasia_runtime::events::PlannedVolume;
 use thasia_runtime::state::PageMeta;
 
 fn sample_scans() -> Vec<VolumeMeta> {
@@ -449,6 +451,7 @@ fn skip_existing_follows_settings_into_the_convert_options() {
 #[test]
 fn a_cancel_would_discard_the_first_volume_without_a_result() {
     let mut run = ConversionRunState::default();
+    run.on_planned(plan(&[(1, "Series - 1", 10), (2, "Series - 2", 10)]));
     for (volume_num, name) in [(1, "Series - 1"), (2, "Series - 2")] {
         run.on_volume_started(VolumeStartEvent {
             volume_num,
@@ -468,6 +471,54 @@ fn a_cancel_would_discard_the_first_volume_without_a_result() {
         Some("Series - 2")
     );
     assert_eq!(run.skipped_count(), 1);
+}
+
+fn plan(volumes: &[(u32, &str, u32)]) -> ConversionPlanEvent {
+    ConversionPlanEvent {
+        volumes: volumes
+            .iter()
+            .map(|&(volume_num, name, total_pages)| PlannedVolume {
+                volume_num,
+                volume_name: name.into(),
+                total_pages,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn the_plan_lists_every_volume_and_page_before_any_page_finishes() {
+    let mut run = ConversionRunState::converting(BTreeSet::new());
+    run.on_planned(plan(&[
+        (1, "Series - 1", 40),
+        (2, "Series - 2", 40),
+        (3, "Series - 3", 40),
+    ]));
+    run.on_volume_started(VolumeStartEvent {
+        volume_num: 1,
+        volume_name: "Series - 1".into(),
+        total_volumes: 3,
+    });
+
+    assert_eq!(run.volumes.len(), 3);
+    assert_eq!((run.current_pages(), run.total_pages()), (0, 120));
+    assert_eq!(
+        run.volumes.iter().map(|v| v.started).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert_eq!(
+        run.in_progress_volume().map(|v| v.name.as_str()),
+        Some("Series - 1")
+    );
+}
+
+#[test]
+fn skipped_volumes_leave_the_page_total() {
+    let mut run = ConversionRunState::converting(BTreeSet::new());
+    run.on_planned(plan(&[(1, "Series - 1", 40), (2, "Series - 2", 40)]));
+    finish(&mut run, 1, VolumeStatus::Skipped);
+
+    assert_eq!(run.total_pages(), 40);
 }
 
 fn finish(run: &mut ConversionRunState, volume_num: u32, status: VolumeStatus) {

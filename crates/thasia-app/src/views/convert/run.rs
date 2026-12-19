@@ -143,6 +143,9 @@ impl AppRoot {
                         Some(VolumeStatus::Skipped) => {
                             status_badge(BadgeTone::Default, None, "Already exists".into())
                         }
+                        None if !vol.started => {
+                            status_badge(BadgeTone::Default, None, "Pending".into())
+                        }
                         None => status_badge(
                             BadgeTone::Default,
                             None,

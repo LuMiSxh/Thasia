@@ -119,7 +119,12 @@ pub(crate) async fn convert_volume(
     let mut next_source = 0u32;
     let mut next_output_page = 0u32;
     let mut current = 0u32;
-    while let Some(result) = rx_processed.recv().await {
+    loop {
+        let result = tokio::select! {
+            result = rx_processed.recv() => result,
+            () = cancelled(&cancel) => return Err(ConvertError::Cancelled),
+        };
+        let Some(result) = result else { break };
         if cancel.load(Ordering::SeqCst) {
             return Err(ConvertError::Cancelled);
         }
@@ -169,6 +174,15 @@ pub(crate) async fn convert_volume(
             path: output_path.to_string_lossy().into_owned(),
         },
     })
+}
+
+/// Resolves once `cancel` is set. The token is a plain flag shared with
+/// synchronous workers, so it is polled rather than awaited.
+async fn cancelled(cancel: &AtomicBool) {
+    const POLL: Duration = Duration::from_millis(50);
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 pub(crate) fn duration_ms(duration: Duration) -> f64 {
@@ -226,4 +240,102 @@ fn estimated_remaining(elapsed: Duration, current: u32, total: u32) -> Option<f6
     }
     let pages_per_sec = f64::from(current) / elapsed.as_secs_f64().max(0.001);
     Some(f64::from(total - current) / pages_per_sec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use thasia_core::prelude::{ChapterIdentifier, DiscoveredImage, ImageFormat, ParsedImage};
+    use thasia_processor::EncodeOptions;
+    use tokio::sync::mpsc;
+
+    const PNG_1X1: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    fn parsed(path: std::path::PathBuf) -> ParsedImage {
+        ParsedImage {
+            source: DiscoveredImage {
+                relative_path: path.file_name().unwrap().to_string_lossy().into_owned(),
+                absolute_path: path,
+            },
+            identifier: ChapterIdentifier {
+                volume: Some(1),
+                chapter: None,
+            },
+            page_number: 0.0,
+            is_cover: false,
+        }
+    }
+
+    fn package() -> PackageSelection {
+        PackageSelection {
+            output_format: OutputFormat::Cbz,
+            direction: Direction::Ltr,
+            bundle: BundleMode::Auto,
+            series: "Series".into(),
+        }
+    }
+
+    fn encode_opts() -> EncodeOptions {
+        EncodeOptions {
+            format: ImageFormat::Original,
+            quality_profile: thasia_core::QualityProfile::High,
+            force_reencode: false,
+            transform: Default::default(),
+        }
+    }
+
+    /// Page 1 converts; page 2 is missing, so its fetch sits in retry back-off
+    /// and the volume can only end early through the cancel flag.
+    #[tokio::test]
+    async fn cancel_ends_the_volume_while_a_page_is_still_pending_and_leaves_no_staging_file() {
+        let (source, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(source.path().join("a.png"), PNG_1X1).unwrap();
+        let plan = VolumePlan {
+            volume_num: 1,
+            display_name: "Series - 1".into(),
+            pages: vec![
+                parsed(source.path().join("a.png")),
+                parsed(source.path().join("missing.png")),
+            ],
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (sink, mut received) = mpsc::unbounded_channel();
+        let stop_after_first_page = {
+            let cancel = cancel.clone();
+            async move {
+                while let Some(event) = received.recv().await {
+                    if matches!(event, ConversionEvent::ImageProgress(_)) {
+                        cancel.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
+        };
+        let events = ConversionEvents::new(sink);
+        let package = package();
+        let convert = convert_volume(
+            plan,
+            out.path(),
+            &package,
+            encode_opts(),
+            Arc::new(LocalSource::new(source.path().to_path_buf())),
+            cancel,
+            &events,
+        );
+
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(convert, stop_after_first_page)
+        })
+        .await
+        .expect("cancel must not wait for the pending page");
+
+        assert!(matches!(result, Err(ConvertError::Cancelled)));
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    }
 }

@@ -3,8 +3,8 @@ use super::{
     convert_volume, duration_ms, resolve_edit_pages,
 };
 use crate::events::{
-    ConversionEvent, ConversionStatus, ConversionSummary, VolumeCompleteEvent, VolumeStartEvent,
-    VolumeStatus,
+    ConversionEvent, ConversionPlanEvent, ConversionStatus, ConversionSummary, PlannedVolume,
+    VolumeCompleteEvent, VolumeStartEvent, VolumeStatus,
 };
 use crate::state::{ConvState, ConvertOptions, VolumeEdit};
 use std::collections::BTreeMap;
@@ -42,6 +42,16 @@ pub(crate) async fn run_conversion(
 
     let plans = name_volumes(&options, groups);
     let total_volumes = plans.len() as u32;
+    events.emit(ConversionEvent::Planned(ConversionPlanEvent {
+        volumes: plans
+            .iter()
+            .map(|plan| PlannedVolume {
+                volume_num: plan.volume_num,
+                volume_name: plan.display_name.clone(),
+                total_pages: plan.pages.len() as u32,
+            })
+            .collect(),
+    }));
 
     let out_root = output_root(&options)?;
     tracing::info!(

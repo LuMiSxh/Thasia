@@ -8,7 +8,7 @@ use crate::views::encoding::EncodingTarget;
 use gpui_kit::*;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thasia_core::BundleMode;
 use thasia_core::models::{ImageFormat, OutputFormat};
 use thasia_runtime::ExtractProgress;
@@ -16,6 +16,8 @@ use thasia_runtime::events::ConversionEvent;
 use thasia_runtime::scan::ScanReport;
 use thasia_runtime::state::{ConvertOptions, VolumeEdit};
 use tokio::sync::{mpsc, oneshot};
+
+const RUN_CLOCK_TICK: Duration = Duration::from_millis(500);
 
 impl AppRoot {
     pub(crate) fn sync_wizard_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -459,6 +461,7 @@ impl AppRoot {
         );
         self.wizard.run = run;
         self.wizard.converting = true;
+        self.run_clock_task = Some(Self::tick_run_clock(Instant::now(), cx));
         cx.notify();
 
         let services = self.services.clone();
@@ -470,6 +473,7 @@ impl AppRoot {
             while let Some(event) = event_rx.recv().await {
                 let ok = this.update_in(cx, |this, _, cx| {
                     match event {
+                        ConversionEvent::Planned(ev) => this.wizard.run.on_planned(ev),
                         ConversionEvent::VolumeStarted(ev) => this.wizard.run.on_volume_started(ev),
                         ConversionEvent::ImageProgress(ev) => this.wizard.run.on_image_progress(ev),
                         ConversionEvent::VolumeCompleted(ev) => {
@@ -499,6 +503,28 @@ impl AppRoot {
             });
         })
         .detach();
+    }
+
+    /// Keeps `elapsed_secs` moving from `started` while pages are still encoding.
+    /// Replacing the stored task drops the previous run's clock.
+    fn tick_run_clock(started: Instant, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(RUN_CLOCK_TICK).await;
+                let running = this.update(cx, |this, cx| {
+                    let run = &mut this.wizard.run;
+                    if run.phase != ConversionPhase::Converting {
+                        return false;
+                    }
+                    run.elapsed_secs = started.elapsed().as_secs_f64();
+                    cx.notify();
+                    true
+                });
+                if !running.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
     }
 
     /// Open the confirmation before a running conversion is stopped.

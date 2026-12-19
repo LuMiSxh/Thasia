@@ -90,6 +90,8 @@ pub(crate) struct AppRoot {
     pub(crate) settings_advanced_open: bool,
     pub(crate) settings_saved_pulse: bool,
     pub(crate) settings_pulse_task: Option<Task<()>>,
+    /// Ticks the progress screen's elapsed time while a conversion runs.
+    pub(crate) run_clock_task: Option<Task<()>>,
     pub(crate) settings_separator_input: Entity<InputState>,
     pub(crate) settings_max_width_input: Entity<InputState>,
     pub(crate) settings_crop_padding_input: Entity<InputState>,
@@ -221,6 +223,7 @@ impl AppRoot {
             settings_advanced_open: false,
             settings_saved_pulse: false,
             settings_pulse_task: None,
+            run_clock_task: None,
             settings_separator_input,
             settings_max_width_input,
             settings_crop_padding_input,

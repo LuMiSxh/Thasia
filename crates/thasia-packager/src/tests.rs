@@ -150,3 +150,38 @@ async fn output_path_matches_where_each_generator_writes() {
         PathBuf::from("/out/Vol 1.cbz")
     );
 }
+
+/// Outputs get what a plain `create` would give, so the umask decides, not the
+/// owner-only mode of the staging file.
+#[cfg(unix)]
+#[tokio::test]
+async fn finished_outputs_follow_the_umask_like_any_new_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let output = tempfile::tempdir().unwrap();
+    let plain_file = output.path().join("plain");
+    std::fs::File::create(&plain_file).unwrap();
+    let plain_dir = output.path().join("plain-dir");
+    std::fs::create_dir(&plain_dir).unwrap();
+
+    for generator in [
+        Generator::Cbz(CbzGenerator::new()),
+        Generator::Raw(RawGenerator::new()),
+    ] {
+        let mut generator = generator;
+        generator.init(output.path(), "Volume 1").await.unwrap();
+        generator.add_page(image()).await.unwrap();
+        let written = generator.output_path().unwrap();
+        generator.finalize().await.unwrap();
+
+        let expected = if written.is_dir() {
+            &plain_dir
+        } else {
+            &plain_file
+        };
+        assert_eq!(mode(&written), mode(expected), "{}", written.display());
+        std::fs::remove_dir_all(&written)
+            .or_else(|_| std::fs::remove_file(&written))
+            .unwrap();
+    }
+}

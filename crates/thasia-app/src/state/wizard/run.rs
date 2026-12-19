@@ -17,6 +17,8 @@ pub(crate) struct VolumeProgress {
     pub(crate) name: String,
     pub(crate) current: u32,
     pub(crate) total: u32,
+    /// The runner has begun this volume; until then it is only planned.
+    pub(crate) started: bool,
     pub(crate) result: Option<VolumeStatus>,
     pub(crate) error: Option<String>,
     pub(crate) pages_per_sec: f64,
@@ -67,6 +69,25 @@ impl ConversionRunState {
         }
     }
 
+    /// Lists every volume of the run as pending, with its page count.
+    pub(crate) fn on_planned(&mut self, event: ConversionPlanEvent) {
+        self.volumes = event
+            .volumes
+            .into_iter()
+            .map(|volume| VolumeProgress {
+                volume_num: volume.volume_num,
+                name: volume.volume_name,
+                current: 0,
+                total: volume.total_pages,
+                started: false,
+                result: None,
+                error: None,
+                pages_per_sec: 0.0,
+                estimated_remaining_secs: None,
+            })
+            .collect();
+    }
+
     pub(crate) fn on_volume_started(&mut self, event: VolumeStartEvent) {
         if let Some(existing) = self
             .volumes
@@ -74,17 +95,7 @@ impl ConversionRunState {
             .find(|v| v.volume_num == event.volume_num)
         {
             existing.name = event.volume_name;
-        } else {
-            self.volumes.push(VolumeProgress {
-                volume_num: event.volume_num,
-                name: event.volume_name,
-                current: 0,
-                total: 0,
-                result: None,
-                error: None,
-                pages_per_sec: 0.0,
-                estimated_remaining_secs: None,
-            });
+            existing.started = true;
         }
     }
 
@@ -95,11 +106,9 @@ impl ConversionRunState {
             .find(|v| v.volume_num == event.volume_num)
         {
             existing.current = event.current;
-            existing.total = event.total;
             existing.pages_per_sec = event.pages_per_sec;
             existing.estimated_remaining_secs = event.estimated_remaining_secs;
         }
-        self.elapsed_secs = self.elapsed_secs.max(event.elapsed_secs);
     }
 
     pub(crate) fn on_volume_completed(&mut self, event: VolumeCompleteEvent) {
@@ -133,7 +142,9 @@ impl ConversionRunState {
 
     /// The volume being converted right now, which a cancel would discard.
     pub(crate) fn in_progress_volume(&self) -> Option<&VolumeProgress> {
-        self.volumes.iter().find(|v| v.result.is_none())
+        self.volumes
+            .iter()
+            .find(|v| v.started && v.result.is_none())
     }
 
     pub(crate) fn skipped_count(&self) -> u32 {
@@ -172,11 +183,18 @@ impl ConversionRunState {
     }
 
     pub(crate) fn current_pages(&self) -> u32 {
-        self.volumes.iter().map(|v| v.current).sum()
+        self.counted_volumes().map(|v| v.current).sum()
     }
 
     pub(crate) fn total_pages(&self) -> u32 {
-        self.volumes.iter().map(|v| v.total).sum()
+        self.counted_volumes().map(|v| v.total).sum()
+    }
+
+    /// Volumes whose pages this run actually processes: skipped ones never are.
+    fn counted_volumes(&self) -> impl Iterator<Item = &VolumeProgress> {
+        self.volumes
+            .iter()
+            .filter(|v| v.result != Some(VolumeStatus::Skipped))
     }
 
     pub(crate) fn outputs(&self) -> &[ConversionOutput] {
