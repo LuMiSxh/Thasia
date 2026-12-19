@@ -1,0 +1,145 @@
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConversionPhase {
+    Idle,
+    Converting,
+    Done,
+    Partial,
+    Cancelled,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct VolumeProgress {
+    pub(crate) volume_num: u32,
+    pub(crate) name: String,
+    pub(crate) current: u32,
+    pub(crate) total: u32,
+    pub(crate) result: Option<VolumeStatus>,
+    pub(crate) error: Option<String>,
+    pub(crate) pages_per_sec: f64,
+    pub(crate) estimated_remaining_secs: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ConversionRunState {
+    pub(crate) phase: ConversionPhase,
+    pub(crate) volumes: Vec<VolumeProgress>,
+    pub(crate) error_message: Option<String>,
+    pub(crate) cancel_error: Option<String>,
+    pub(crate) open_error: Option<String>,
+    pub(crate) cancelling: bool,
+    pub(crate) elapsed_secs: f64,
+    pub(crate) summary: Option<ConversionSummary>,
+}
+
+impl Default for ConversionRunState {
+    fn default() -> Self {
+        Self {
+            phase: ConversionPhase::Idle,
+            volumes: Vec::new(),
+            error_message: None,
+            cancel_error: None,
+            open_error: None,
+            cancelling: false,
+            elapsed_secs: 0.0,
+            summary: None,
+        }
+    }
+}
+
+impl ConversionRunState {
+    pub(crate) fn on_volume_started(&mut self, event: VolumeStartEvent) {
+        if let Some(existing) = self
+            .volumes
+            .iter_mut()
+            .find(|v| v.volume_num == event.volume_num)
+        {
+            existing.name = event.volume_name;
+        } else {
+            self.volumes.push(VolumeProgress {
+                volume_num: event.volume_num,
+                name: event.volume_name,
+                current: 0,
+                total: 0,
+                result: None,
+                error: None,
+                pages_per_sec: 0.0,
+                estimated_remaining_secs: None,
+            });
+        }
+    }
+
+    pub(crate) fn on_image_progress(&mut self, event: ImageProgressEvent) {
+        if let Some(existing) = self
+            .volumes
+            .iter_mut()
+            .find(|v| v.volume_num == event.volume_num)
+        {
+            existing.current = event.current;
+            existing.total = event.total;
+            existing.pages_per_sec = event.pages_per_sec;
+            existing.estimated_remaining_secs = event.estimated_remaining_secs;
+        }
+        self.elapsed_secs = self.elapsed_secs.max(event.elapsed_secs);
+    }
+
+    pub(crate) fn on_volume_completed(&mut self, event: VolumeCompleteEvent) {
+        if let Some(existing) = self
+            .volumes
+            .iter_mut()
+            .find(|v| v.volume_num == event.volume_num)
+        {
+            existing.result = Some(event.status);
+            existing.error = event.error;
+        }
+    }
+
+    pub(crate) fn apply_summary(&mut self, summary: ConversionSummary) {
+        self.elapsed_secs = summary.duration_secs;
+        self.phase = match summary.status {
+            ConversionStatus::Completed => ConversionPhase::Done,
+            ConversionStatus::CompletedWithFailures => ConversionPhase::Partial,
+            ConversionStatus::Cancelled => ConversionPhase::Cancelled,
+        };
+        self.summary = Some(summary);
+        self.cancelling = false;
+    }
+
+    pub(crate) fn done_count(&self) -> u32 {
+        self.summary.as_ref().map_or_else(
+            || {
+                self.volumes
+                    .iter()
+                    .filter(|v| v.result == Some(VolumeStatus::Completed))
+                    .count() as u32
+            },
+            |s| s.successful,
+        )
+    }
+
+    pub(crate) fn failed_count(&self) -> u32 {
+        self.summary.as_ref().map_or_else(
+            || {
+                self.volumes
+                    .iter()
+                    .filter(|v| v.result == Some(VolumeStatus::Failed))
+                    .count() as u32
+            },
+            |s| s.failed,
+        )
+    }
+
+    pub(crate) fn current_pages(&self) -> u32 {
+        self.volumes.iter().map(|v| v.current).sum()
+    }
+
+    pub(crate) fn total_pages(&self) -> u32 {
+        self.volumes.iter().map(|v| v.total).sum()
+    }
+
+    pub(crate) fn outputs(&self) -> &[ConversionOutput] {
+        self.summary.as_ref().map_or(&[], |s| s.outputs.as_slice())
+    }
+}
