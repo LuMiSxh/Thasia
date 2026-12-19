@@ -19,6 +19,8 @@ pub enum SourceError {
     WalkDir(#[from] walkdir::Error),
     #[error("Archive error: {0}")]
     Archive(String),
+    #[error("Cancelled")]
+    Cancelled,
     #[error("Suwayomi error: {0}")]
     Suwayomi(String),
 }

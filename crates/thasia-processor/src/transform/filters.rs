@@ -1,4 +1,5 @@
 use image::DynamicImage;
+use std::borrow::Cow;
 
 const BILATERAL_RADIUS: i32 = 2;
 const BILATERAL_SIGMA_SPACE: f32 = 1.5;
@@ -122,12 +123,9 @@ pub(super) fn auto_crop(img: &mut DynamicImage, padding: u32) {
     // Borrow luma data without allocating when the image is already grayscale.
     // The block scope ensures the borrow ends before we mutate img below.
     let (top, bottom, left, right) = {
-        let luma_owned;
-        let luma: &image::GrayImage = if let Some(l) = img.as_luma8() {
-            l
-        } else {
-            luma_owned = img.to_luma8();
-            &luma_owned
+        let luma: Cow<'_, image::GrayImage> = match img.as_luma8() {
+            Some(l) => Cow::Borrowed(l),
+            None => Cow::Owned(img.to_luma8()),
         };
         let raw = luma.as_raw();
 

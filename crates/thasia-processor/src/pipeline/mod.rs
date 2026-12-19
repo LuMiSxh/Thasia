@@ -61,9 +61,7 @@ async fn start_pipeline_inner<S: Source + 'static>(
 ) -> mpsc::Receiver<ProcessorResult<ProcessedBatch>> {
     let (result_tx, result_rx) = mpsc::channel(64);
 
-    let num_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    let num_cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
 
     // Bounded channel: async fetch → sync Rayon encode.
     // Buffer = num_cores * 2 lets the fetch stage stay slightly ahead of encoding.
@@ -79,9 +77,8 @@ async fn start_pipeline_inner<S: Source + 'static>(
             if is_cancelled(&cancel_fetch) {
                 break;
             }
-            let permit = match fetch_sem.clone().acquire_owned().await {
-                Ok(permit) => permit,
-                Err(_) => break,
+            let Ok(permit) = fetch_sem.clone().acquire_owned().await else {
+                break;
             };
             let source = source.clone();
             let raw_tx = raw_tx.clone();
@@ -168,7 +165,11 @@ async fn start_pipeline_inner<S: Source + 'static>(
                         let _ = slot_tx.send(());
                         return;
                     }
+                    let source_index = raw.source_index;
                     let result = encode::encode_images(raw, opts);
+                    if let Ok(batch) = &result {
+                        tracing::trace!(source_index, images = batch.images.len(), "page encoded");
+                    }
                     let _ = slot_tx.send(());
                     let _ = result_tx.blocking_send(result);
                 });
@@ -181,10 +182,7 @@ async fn start_pipeline_inner<S: Source + 'static>(
 
 #[inline]
 fn is_cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
-    cancel
-        .as_ref()
-        .map(|c| c.load(Ordering::Relaxed))
-        .unwrap_or(false)
+    cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
 }
 
 fn duration_ms(duration: Duration) -> f64 {

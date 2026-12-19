@@ -1,5 +1,4 @@
-use crate::{Generator, PackagerError, Result, transaction};
-use async_trait::async_trait;
+use crate::{PackagerError, Result, transaction};
 use epub_builder::{EpubBuilder, EpubContent, EpubVersion, ZipLibrary};
 use std::io::{BufWriter, Cursor};
 use std::path::{Path, PathBuf};
@@ -21,6 +20,7 @@ fn mime_for(ext: &str) -> &'static str {
     }
 }
 
+#[derive(Default)]
 pub struct EpubGenerator {
     output_dir: PathBuf,
     volume_name: String,
@@ -31,30 +31,15 @@ pub struct EpubGenerator {
 
 impl EpubGenerator {
     pub fn new() -> Self {
-        Self {
-            output_dir: PathBuf::new(),
-            volume_name: String::new(),
-            direction: Direction::default(),
-            pages: Vec::new(),
-            staging_path: None,
-        }
+        Self::default()
     }
 
     pub fn with_direction(mut self, dir: Direction) -> Self {
         self.direction = dir;
         self
     }
-}
 
-impl Default for EpubGenerator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl Generator for EpubGenerator {
-    async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
+    pub async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
         tokio::fs::create_dir_all(output_dir).await?;
         let safe_volume_name = sanitize_filename_component(volume_name)?;
         self.output_dir = output_dir.to_path_buf();
@@ -63,19 +48,19 @@ impl Generator for EpubGenerator {
         Ok(())
     }
 
-    async fn add_page(&mut self, img: ProcessedImage) -> Result<()> {
+    pub async fn add_page(&mut self, img: ProcessedImage) -> Result<()> {
         self.pages.push(img);
         Ok(())
     }
 
-    fn output_path(&self) -> Option<PathBuf> {
+    pub fn output_path(&self) -> Option<PathBuf> {
         if self.output_dir.as_os_str().is_empty() || self.volume_name.is_empty() {
             return None;
         }
         Some(self.output_dir.join(format!("{}.epub", self.volume_name)))
     }
 
-    async fn finalize(self: Box<Self>) -> Result<()> {
+    pub async fn finalize(self) -> Result<()> {
         let output_path = self.output_dir.join(format!("{}.epub", self.volume_name));
         let staging_path = self
             .staging_path
@@ -108,8 +93,8 @@ impl Generator for EpubGenerator {
 
             for (i, img) in pages.iter().enumerate() {
                 let page_num = i + 1;
-                let image_path = format!("images/page_{:04}.{}", page_num, img.ext);
-                let xhtml_path = format!("page_{:04}.xhtml", page_num);
+                let image_path = format!("images/page_{page_num:04}.{}", img.ext);
+                let xhtml_path = format!("page_{page_num:04}.xhtml");
                 let mime = mime_for(&img.ext);
 
                 if img.parsed_data.is_cover {
@@ -123,7 +108,7 @@ impl Generator for EpubGenerator {
                 let xhtml = PAGE_XHTML
                     .replace("%title%", &xhtml_path)
                     .replace("%src%", &image_path)
-                    .replace("%alt%", &format!("Page {}", page_num));
+                    .replace("%alt%", &format!("Page {page_num}"));
 
                 epub.add_content(EpubContent::new(xhtml_path, xhtml.as_bytes()))
                     .map_err(PackagerError::epub)?;

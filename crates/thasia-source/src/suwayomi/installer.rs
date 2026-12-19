@@ -19,6 +19,8 @@ pub struct SuwayomiInstaller {
 impl SuwayomiInstaller {
     pub fn new(root: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&root)?;
+        // Uses reqwest's default rustls + aws-lc-rs TLS stack with `prefer-post-quantum`
+        // enabled so outbound HTTPS offers X25519MLKEM768 first (do not override CryptoProvider).
         let http = reqwest::Client::builder().user_agent("Thasia").build()?;
         Ok(Self { root, http })
     }
@@ -68,17 +70,13 @@ impl SuwayomiInstaller {
     }
 
     pub async fn installed_info(&self) -> Result<Option<InstalledInfo>> {
-        let version = match self.installed_version().await {
-            Some(v) => v,
-            None => return Ok(None),
+        let Some(version) = self.installed_version().await else {
+            return Ok(None);
         };
-        let size = match dir_size(self.bin_dir()).await {
-            Ok(size) => size,
-            Err(error) => {
-                warn!(%error, "could not calculate Suwayomi installation size");
-                0
-            }
-        };
+        let size = dir_size(self.bin_dir()).await.unwrap_or_else(|error| {
+            warn!(%error, "could not calculate Suwayomi installation size");
+            0
+        });
         Ok(Some(InstalledInfo { version, size }))
     }
 
@@ -90,16 +88,16 @@ impl SuwayomiInstaller {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())?;
         // Use async try_exists to avoid blocking the runtime thread.
-        let launcher_present = match tokio::fs::try_exists(self.launcher_path()).await {
-            Ok(present) => present,
-            Err(error) => {
+        let launcher_present = tokio::fs::try_exists(self.launcher_path())
+            .await
+            .unwrap_or_else(|error| {
                 warn!(%error, "could not inspect the Suwayomi launcher");
                 false
-            }
-        };
+            });
         launcher_present.then_some(version)
     }
 
+    #[tracing::instrument(skip(self, progress))]
     pub async fn install(
         &self,
         version: &str,
@@ -111,6 +109,11 @@ impl SuwayomiInstaller {
             self.release_for_version(version).await?
         };
 
+        tracing::info!(
+            release = %release.version,
+            asset = %release.asset_name,
+            "downloading Suwayomi-Server"
+        );
         tokio::fs::create_dir_all(&self.root).await?;
         let temp = transaction::staging_dir(&self.root, ".suwayomi-install-").await?;
         let archive_path = temp.path().join(&release.asset_name);
@@ -152,6 +155,7 @@ impl SuwayomiInstaller {
             "Suwayomi update",
         )
         .await?;
+        tracing::info!(version = %release.version, "Suwayomi-Server installed");
         let _ = progress
             .send(InstallProgress::Complete {
                 version: release.version,
@@ -223,7 +227,7 @@ impl SuwayomiInstaller {
             .send()
             .await?
             .error_for_status()?;
-        let total = response.content_length().or(Some(release.size));
+        let total = Some(response.content_length().unwrap_or(release.size));
         let mut stream = response.bytes_stream();
         let mut file = tokio::fs::File::create(archive_path).await?;
         let mut downloaded = 0u64;
@@ -244,9 +248,8 @@ impl SuwayomiInstaller {
     }
 
     async fn verify_checksum(&self, release: &ReleaseInfo, archive_path: &Path) -> Result<()> {
-        let url = match &release.checksum_url {
-            Some(url) => url,
-            None => return Ok(()),
+        let Some(url) = &release.checksum_url else {
+            return Ok(());
         };
         let checksums = self
             .http
@@ -279,13 +282,11 @@ impl SuwayomiInstaller {
                 }
                 hasher.update(&buf[..n]);
             }
-            let digest = hasher.finalize();
-            let mut hex = String::with_capacity(64);
-            for byte in digest.iter() {
-                use std::fmt::Write;
-                let _ = write!(hex, "{byte:02x}");
-            }
-            Ok(hex)
+            Ok(hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect())
         })
         .await??;
 
@@ -350,13 +351,10 @@ async fn find_server_root(extracted: &Path) -> Result<PathBuf> {
     tokio::task::spawn_blocking(move || {
         for entry in walkdir::WalkDir::new(&extracted) {
             let entry = entry?;
-            if !entry.file_type().is_file()
-                || entry.file_name().to_str() != Some("Suwayomi-Server.jar")
+            if entry.file_type().is_file()
+                && entry.file_name() == "Suwayomi-Server.jar"
+                && let Some(root) = jar_root(entry.path())
             {
-                continue;
-            }
-            let path = entry.path();
-            if let Some(root) = jar_root(path) {
                 return Ok(root);
             }
         }
@@ -390,4 +388,101 @@ async fn dir_size(path: PathBuf) -> std::io::Result<u64> {
     })
     .await
     .map_err(std::io::Error::other)?
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+    use rustls::crypto::aws_lc_rs;
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    // Self-signed ECDSA P-256 test fixture for localhost / 127.0.0.1 (valid 2026–2126).
+    const TEST_CERT_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIBejCCASCgAwIBAgIUU8ySBtBLRNfGM0Glsgy9SzUDRDYwCgYIKoZIzj0EAwIw\n\
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIxODE1MTYzOVoYDzIxMjYxMTI0\n\
+MTUxNjM5WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO\n\
+PQMBBwNCAASjBrg0MgeyAtX669SFvv/R/6R8V4nRwnKg2v+VWu1jzlhqspT60ro/\n\
+WECz+g9qW3tjBuR8ELHF0gf0X//uzocRo04wTDAdBgNVHQ4EFgQU4N9OaHD5+izd\n\
+76b4oRUoQpDZf/EwDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhv\n\
+c3SHBH8AAAEwCgYIKoZIzj0EAwIDSAAwRQIhAJKMFt6j6nOGITiFn9/rZxHmwEzn\n\
+fQSLJwRxTUcfOYzMAiAjw5z8ICyulgtYSpGXuBKB1FQWFbtJ/qwwK3XYIYO53A==\n\
+-----END CERTIFICATE-----\n";
+
+    const TEST_KEY_PEM: &[u8] = b"\
+-----BEGIN PRIVATE KEY-----\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg9d9Cz5AnW6HM2nV+\n\
+BQBcMavOsp/hIuaWJpJvtiYMEvGhRANCAASjBrg0MgeyAtX669SFvv/R/6R8V4nR\n\
+wnKg2v+VWu1jzlhqspT60ro/WECz+g9qW3tjBuR8ELHF0gf0X//uzocR\n\
+-----END PRIVATE KEY-----\n";
+
+    #[test]
+    fn pq_tls_default_provider_offers_x25519mlkem768_first() {
+        let provider = aws_lc_rs::default_provider();
+        assert_eq!(
+            provider.kx_groups.first().map(|g| g.name()),
+            Some(NamedGroup::X25519MLKEM768),
+            "aws-lc-rs default provider must offer X25519MLKEM768 first (prefer-post-quantum)"
+        );
+    }
+
+    #[tokio::test]
+    async fn pq_tls_reqwest_client_negotiates_x25519mlkem768() {
+        let cert = CertificateDer::from_pem_slice(TEST_CERT_PEM).expect("valid test cert");
+        let key = PrivateKeyDer::from_pem_slice(TEST_KEY_PEM).expect("valid test key");
+
+        // Server that ONLY accepts hybrid post-quantum X25519MLKEM768.
+        let mut pq_only_provider = aws_lc_rs::default_provider();
+        pq_only_provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(pq_only_provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("tls 1.3 supported")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .expect("valid server cert/key");
+
+        let acceptor = TlsAcceptor::from(Arc::new(server_config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server_task = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut tls = acceptor.accept(tcp).await.expect("pq tls handshake");
+            let negotiated = tls
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .map(|g| g.name());
+            let mut buf = [0u8; 512];
+            let _ = tls.read(&mut buf).await;
+            let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            tls.write_all(response).await.expect("write response");
+            let _ = tls.shutdown().await;
+            negotiated
+        });
+
+        // Self-signed loopback cert: skip CA verification in this test so we exercise
+        // reqwest's default rustls + aws-lc-rs key-exchange negotiation across OSes.
+        let client = reqwest::Client::builder()
+            .user_agent("Thasia")
+            .danger_accept_invalid_certs(true)
+            .build()
+            .expect("build reqwest client");
+
+        let resp = client
+            .get(format!("https://127.0.0.1:{}/", addr.port()))
+            .send()
+            .await
+            .expect("reqwest client must connect to X25519MLKEM768-only server");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(resp.text().await.expect("body"), "ok");
+
+        let negotiated = server_task.await.expect("server join");
+        assert_eq!(negotiated, Some(NamedGroup::X25519MLKEM768));
+    }
 }

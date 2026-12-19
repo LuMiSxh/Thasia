@@ -1,0 +1,53 @@
+[package]
+name = "thasia-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "thasia"
+path = "src/main.rs"
+
+[dependencies]
+thasia-core = { path = "../thasia-core" }
+thasia-runtime = { path = "../thasia-runtime" }
+thasia-source = { path = "../thasia-source" }
+
+anyhow = "1"
+avif-decode = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "unstable-locales"] }
+dirs = "5"
+futures = "0.3"
+gpui-kit = "1.0.0"
+image = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+single-instance = "0.3"
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-appender = "0.2"
+tracing-subscriber = { workspace = true }
+sys-locale = "0.3.2"
+
+[package.metadata.packager]
+product-name = "Thasia"
+identifier = "com.lumisxh.thasia"
+description = "Manga downloader and converter"
+category = "Utility"
+authors = ["LuMiSxh"]
+out-dir = "../../target/packager"
+binaries-dir = "../../target/release"
+before-packaging-command = "cargo build --release -p thasia-app"
+icons = [
+  "icons/32x32.png",
+  "icons/128x128.png",
+  "icons/128x128@2x.png",
+  "icons/icon.icns",
+  "icons/icon.ico",
+]
+binaries = [{ path = "thasia", main = true }]
+formats = ["app", "dmg", "nsis", "deb", "appimage"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "15.0"

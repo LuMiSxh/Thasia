@@ -14,7 +14,6 @@ tokio = { workspace = true }
 rayon = { workspace = true }
 backoff = { workspace = true }
 tracing = { workspace = true }
-async-trait = { workspace = true }
 image = { workspace = true }
 ravif = { workspace = true }
 rav1e = { workspace = true }

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseInfo {
     pub version: String,
     pub asset_name: String,
@@ -10,20 +9,20 @@ pub struct ReleaseInfo {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledInfo {
     pub version: String,
     pub size: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateInfo {
     pub current_version: Option<String>,
     pub latest_version: String,
     pub available: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum RuntimeState {
     NotInstalled,
@@ -38,7 +37,7 @@ pub enum RuntimeState {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum InstallProgress {
     Downloading { bytes: u64, total: Option<u64> },
@@ -47,7 +46,7 @@ pub enum InstallProgress {
     Complete { version: String },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtensionInfo {
     pub pkg_name: String,
     pub name: String,
@@ -56,14 +55,14 @@ pub struct ExtensionInfo {
     pub installed: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceInfo {
     pub id: String,
     pub name: String,
     pub lang: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
     pub id: i64,
     pub title: String,
@@ -71,13 +70,13 @@ pub struct SearchResult {
     pub initialized: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchPage {
     pub results: Vec<SearchResult>,
     pub has_next_page: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MangaDetail {
     pub id: i64,
     pub title: String,
@@ -87,7 +86,7 @@ pub struct MangaDetail {
     pub thumbnail_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChapterMeta {
     pub id: i64,
     pub name: String,

@@ -108,10 +108,7 @@ pub(crate) fn convert_to_avif(
         QualityProfile::Compact => AVIF_ALPHA_QUALITY_COMPACT,
     };
 
-    trace!(
-        "AVIF encode: {}x{} quality={} speed={} tone={:?}",
-        width, height, quality, speed, tone
-    );
+    trace!("AVIF encode: {width}x{height} quality={quality} speed={speed} tone={tone:?}");
 
     // Single thread per encode: rayon handles parallelism across images.
     let encoder = ravif::Encoder::new()
@@ -190,9 +187,9 @@ fn encode_color(
         std::borrow::Cow::Owned(img.to_rgb8())
     };
 
-    // image::Rgb<u8> and rgb::RGB8 are both tightly packed three-byte pixels.
+    // SAFETY: image::Rgb<u8> and rgb::RGB8 are both tightly packed three-byte pixels.
     let rgb_slice: &[RGB8] = unsafe {
-        std::slice::from_raw_parts(rgb_cow.as_raw().as_ptr() as *const RGB8, width * height)
+        std::slice::from_raw_parts(rgb_cow.as_raw().as_ptr().cast::<RGB8>(), width * height)
     };
 
     let encoded = encoder
@@ -211,9 +208,9 @@ fn encode_rgba(
     use ravif::{Img, RGBA8};
 
     let rgba = img.to_rgba8();
-    // image::Rgba<u8> and rgb::RGBA8 are both tightly packed four-byte pixels.
+    // SAFETY: image::Rgba<u8> and rgb::RGBA8 are both tightly packed four-byte pixels.
     let pixels: &[RGBA8] = unsafe {
-        std::slice::from_raw_parts(rgba.as_raw().as_ptr() as *const RGBA8, width * height)
+        std::slice::from_raw_parts(rgba.as_raw().as_ptr().cast::<RGBA8>(), width * height)
     };
     encoder
         .encode_rgba(Img::new(pixels, width, height))

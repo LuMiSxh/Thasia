@@ -25,7 +25,7 @@ Organize, edit, optimize, and package image collections as CBZ, EPUB, or plain d
 
 Thasia turns folders, ZIP files, and CBZ archives into organized manga volumes. It detects chapters and volumes, lets you correct the result visually, and processes images in parallel before writing CBZ, fixed-layout EPUB 3, or a flat output directory.
 
-It is the Rust/Tauri successor to the archived [Palaxy](https://github.com/LuMiSxh/Palaxy) project.
+It is the Rust successor to the archived [Palaxy](https://github.com/LuMiSxh/Palaxy) project.
 
 ## Features
 
@@ -66,22 +66,15 @@ Image conversion needs temporary disk space roughly equal to the imported materi
 
 ## Development
 
-Thasia uses Rust 2024, Tauri 2, Svelte 5, and Tailwind CSS 4. Development requires Node.js 22+, pnpm, Rust, CMake, and the platform-specific [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Thasia is a Rust workspace; the app is a native GPUI application in `crates/thasia-app`. Development requires Rust, [just](https://github.com/casey/just), CMake and NASM (AVIF), `lld` on Linux, and [uv](https://docs.astral.sh/uv/) for the script checks.
 
 ```sh
 git clone https://github.com/LuMiSxh/Thasia.git
 cd Thasia
-pnpm install
-pnpm run tauri dev
+just run      # debug build of the app
+just check    # fmt, clippy, tests, machete, script lint
+just package  # installers via cargo-packager
 ```
-
-Build release packages with:
-
-```sh
-pnpm run tauri build
-```
-
-Linux development also requires `lld`; the bundled AVIF dependencies require CMake.
 
 ## License
 

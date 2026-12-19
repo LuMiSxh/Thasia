@@ -8,169 +8,153 @@ on:
                 required: true
                 type: string
 
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ inputs.tag }}
+    cancel-in-progress: false
+
 env:
     CARGO_TERM_COLOR: always
     CARGO_INCREMENTAL: '0'
 
 jobs:
     validate:
-        permissions:
-            contents: read
+        name: Verify version and run checks
         runs-on: ubuntu-22.04
+        timeout-minutes: 60
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
+
+            - name: Verify tag matches workspace version
+              shell: bash
+              env:
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  cargo_version="$(grep '^version = ' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')"
+                  tag_version="${TAG#v}"
+                  if [ "$cargo_version" != "$tag_version" ]; then
+                    echo "::error::Tag version ($tag_version) does not match workspace version ($cargo_version)"
+                    exit 1
+                  fi
 
             - name: Install system dependencies
               run: |
                   sudo apt-get update
-                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf nasm cmake lld
+                  # GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
+                    libfontconfig-dev libvulkan-dev libasound2-dev nasm cmake lld
 
-            - name: Set up pnpm
-              uses: pnpm/action-setup@v6
+            - name: Set up uv
+              uses: astral-sh/setup-uv@v10.4.2
               with:
-                  version: 11.13.1
-
-            - name: Set up Node
-              uses: actions/setup-node@v6
-              with:
-                  node-version: lts/*
-                  cache: 'pnpm'
+                  enable-cache: true
 
             - name: Install Rust stable
               uses: dtolnay/rust-toolchain@stable
               with:
                   components: clippy,rustfmt
 
-            - name: Install frontend dependencies
-              run: pnpm install --frozen-lockfile
+            - name: Install just and cargo tools
+              uses: taiki-e/install-action@v2
+              with:
+                  tool: just,cargo-nextest,cargo-machete
 
-            - name: Verify tag matches workspace version
-              shell: bash
-              run: |
-                  cargo_version="$(grep '^version = ' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')"
-                  tag_version="${{ inputs.tag }}"
-                  tag_version="${tag_version#v}"
-                  if [ "$cargo_version" != "$tag_version" ]; then
-                    echo "::error::Tag version ($tag_version) does not match workspace version ($cargo_version)"
-                    exit 1
-                  fi
-                  package_version="$(node -p "require('./package.json').version")"
-                  tauri_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-                  if [ "$cargo_version" != "$package_version" ] || [ "$cargo_version" != "$tauri_version" ]; then
-                    echo "::error::Cargo ($cargo_version), package.json ($package_version), and tauri.conf.json ($tauri_version) versions must match"
-                    exit 1
-                  fi
+            - name: Rust cache
+              uses: swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
 
-            - name: Check frontend formatting and lint
-              run: |
-                  pnpm format:check
-                  pnpm lint
+            - name: Run CI recipe
+              run: just ci
 
-            - name: Check and build frontend
-              run: |
-                  pnpm check
-                  pnpm build
-
-            - name: Check Rust formatting
-              run: cargo fmt --all --check
-
-            - name: Lint Rust
-              run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-            - name: Test Rust
-              run: cargo test --workspace --all-features --locked
-
-    publish-thasia:
+    draft-release:
+        name: Create draft release
         needs: validate
+        runs-on: ubuntu-22.04
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Create draft release with changelog notes
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  version="${TAG#v}"
+                  awk "/^## \[${version}\]/{found=1; next} /^## \[/{if(found) exit} found{print}" CHANGELOG.md > release_notes.md
+                  if [ ! -s release_notes.md ]; then
+                    echo "Thasia $TAG" > release_notes.md
+                  fi
+                  gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+                    --title "Thasia $TAG" --notes-file release_notes.md
+
+    package:
+        name: Package (${{ matrix.platform }})
+        needs: draft-release
         permissions:
             contents: write
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - platform: 'macos-latest' # Apple Silicon
-                      args: '--target aarch64-apple-darwin'
-                    - platform: 'ubuntu-22.04' # Linux
-                      args: ''
-                    - platform: 'windows-latest' # Windows
-                      args: ''
-
+                platform: [macos-latest, ubuntu-22.04, windows-latest]
         runs-on: ${{ matrix.platform }}
+        timeout-minutes: 90
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
 
-            - name: install dependencies (ubuntu only)
-              if: matrix.platform == 'ubuntu-22.04'
+            - name: Install system dependencies (Linux)
+              if: runner.os == 'Linux'
               run: |
                   sudo apt-get update
-                  # webkit2gtk-4.1 is required for Tauri v2
-                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf nasm cmake lld
+                  # GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
+                    libfontconfig-dev libvulkan-dev libasound2-dev nasm cmake lld libfuse2
 
-            - name: install dependencies (macOS only)
-              if: matrix.platform == 'macos-latest'
-              # nasm is required for rav1e (AVIF encoding); cmake is required for AVIF decode fallback.
-              run: |
-                  brew install nasm cmake
+            - name: Install system dependencies (macOS)
+              if: runner.os == 'macOS'
+              # nasm is required for rav1e (AVIF encoding); cmake for the AVIF decode fallback.
+              run: brew install nasm cmake
 
-            - name: Configure long paths for Windows
-              if: matrix.platform == 'windows-latest'
+            - name: Configure long paths (Windows)
+              if: runner.os == 'Windows'
               run: git config --system core.longpaths true
               shell: bash
 
-            - name: setup pnpm
-              uses: pnpm/action-setup@v6
+            - name: Set up uv
+              uses: astral-sh/setup-uv@v10.4.2
               with:
-                  version: 11.13.1
+                  enable-cache: true
 
-            - name: setup node
-              uses: actions/setup-node@v6
-              with:
-                  node-version: lts/*
-                  cache: 'pnpm'
-
-            - name: install Rust stable
+            - name: Install Rust stable
               uses: dtolnay/rust-toolchain@stable
-              with:
-                  targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
-                  components: llvm-tools-preview
 
-            - name: Verify CMake is available
-              run: cmake --version
+            - name: Install just and cargo tools
+              uses: taiki-e/install-action@v2
+              with:
+                  tool: just,cargo-packager
 
             - name: Rust cache
               uses: swatinem/rust-cache@v2
               with:
-                  workspaces: '. -> target'
                   cache-on-failure: true
 
-            - name: install frontend dependencies
-              run: pnpm install --frozen-lockfile
-
-            - name: Extract changelog for this version
-              id: changelog
+            - name: Package
               shell: bash
-              run: |
-                  version="${{ inputs.tag }}"
-                  version="${version#v}"
-                  awk "/^## \[${version}\]/{found=1; next} /^## \[/{if(found) exit} found{print}" CHANGELOG.md > release_notes.md
-                  if [ ! -s release_notes.md ]; then
-                    echo "Thasia ${{ inputs.tag }}" > release_notes.md
-                  fi
-                  {
-                    echo 'notes<<EOF'
-                    cat release_notes.md
-                    echo EOF
-                  } >> "$GITHUB_OUTPUT"
+              run: just package
 
-            - name: Build & Publish Tauri App
-              uses: tauri-apps/tauri-action@v0
-              id: tauri_build
+            - name: Upload installers to the draft release
+              shell: bash
               env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              with:
-                  tagName: ${{ inputs.tag }}
-                  releaseName: 'Thasia ${{ inputs.tag }}'
-                  releaseBody: ${{ steps.changelog.outputs.notes }}
-                  releaseDraft: true
-                  prerelease: false
-                  args: ${{ matrix.args }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  mapfile -t files < <(find target/packager -maxdepth 1 -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \))
+                  if [ "${#files[@]}" -eq 0 ]; then
+                    echo "::error::cargo-packager produced no installers in target/packager"
+                    exit 1
+                  fi
+                  gh release upload "$TAG" "${files[@]}" --clobber

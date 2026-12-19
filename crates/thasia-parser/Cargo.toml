@@ -12,5 +12,6 @@ thasia-core = { path = "../thasia-core" }
 regex = { workspace = true }
 natord = { workspace = true }
 serde = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]

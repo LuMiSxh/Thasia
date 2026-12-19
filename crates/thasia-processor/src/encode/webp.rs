@@ -39,10 +39,7 @@ pub(crate) fn convert_to_webp(img: &image::DynamicImage, tone: ImageTone) -> Res
     let quality = auto_tune_webp(img, tone);
     let (w, h) = (img.width(), img.height());
 
-    trace!(
-        "WebP encode: {}x{} quality={} tone={:?}",
-        w, h, quality, tone
-    );
+    trace!("WebP encode: {w}x{h} quality={quality} tone={tone:?}");
 
     let mut config =
         WebPConfig::new().map_err(|error| ProcessorError::webp_encode(format!("{error:?}")))?;

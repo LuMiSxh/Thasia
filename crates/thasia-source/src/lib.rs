@@ -5,10 +5,10 @@ pub mod suwayomi;
 mod transaction;
 
 pub use error::{Result, SourceError};
-pub use local::LocalSource;
+pub use local::{ExtractProgress, LocalSource};
 
-use async_trait::async_trait;
 use memmap2::Mmap;
+use std::future::Future;
 use thasia_core::models::DiscoveredImage;
 use tokio::sync::mpsc;
 
@@ -39,13 +39,12 @@ impl AsRef<[u8]> for FetchedImage {
     }
 }
 
-#[async_trait]
 pub trait Source: Send + Sync {
     /// Recursively discovers image files and streams them into an async channel.
-    async fn discover(&self) -> Result<mpsc::Receiver<DiscoveredImage>>;
+    fn discover(&self) -> impl Future<Output = Result<mpsc::Receiver<DiscoveredImage>>> + Send;
 
     /// Reads the raw bytes of a discovered image.
-    async fn fetch(&self, img: &DiscoveredImage) -> Result<FetchedImage>;
+    fn fetch(&self, img: &DiscoveredImage) -> impl Future<Output = Result<FetchedImage>> + Send;
 
     /// Suggested maximum in-flight `fetch` calls. Local FS reads don't benefit
     /// from more than ~4-8 concurrency; network/archive sources may want more.

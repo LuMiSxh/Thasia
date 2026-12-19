@@ -1,0 +1,25 @@
+[package]
+name = "thasia-runtime"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+repository.workspace = true
+
+[dependencies]
+thasia-core = { path = "../thasia-core" }
+thasia-packager = { path = "../thasia-packager" }
+thasia-parser = { path = "../thasia-parser" }
+thasia-processor = { path = "../thasia-processor" }
+thasia-source = { path = "../thasia-source" }
+
+dirs = "5"
+ordered-float = { workspace = true }
+serde = { workspace = true }
+serde_json = "1"
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
