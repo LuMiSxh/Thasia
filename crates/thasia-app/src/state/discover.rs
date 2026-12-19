@@ -1,7 +1,8 @@
 //! Pure state for Discover (catalog search, series detail, downloads, and Suwayomi server).
 
 use std::collections::HashSet;
-use thasia_runtime::events::{ChapterDownloadPhase, DownloadEvent};
+use thasia_runtime::discovery::chapter_dir_name;
+use thasia_runtime::events::{ChapterDownloadPhase, DownloadEvent, DownloadOutcome};
 use thasia_runtime::state::DiscoverySettings;
 use thasia_source::suwayomi::{
     ChapterMeta, ExtensionInfo, InstallProgress, InstalledInfo, SearchPage, SearchResult,
@@ -20,10 +21,34 @@ pub(crate) struct DownloadProgressState {
     pub(crate) current: u32,
     pub(crate) total: u32,
     pub(crate) label: String,
-    pub(crate) complete: Option<String>,
-    pub(crate) error: Option<String>,
+    pub(crate) finished: Option<FinishedDownload>,
+    pub(crate) cancelled: bool,
+    /// Chapters of the current batch that were already on disk.
+    pub(crate) skipped: u32,
     pub(crate) phase: Option<ChapterDownloadPhase>,
     pub(crate) tick: u32,
+}
+
+/// A download batch that ran to the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FinishedDownload {
+    pub(crate) dir: String,
+    pub(crate) skipped: u32,
+}
+
+impl FinishedDownload {
+    /// One-line result, e.g. `Downloaded 3 chapters · 2 already on disk`.
+    pub(crate) fn summary(&self, downloaded: u32) -> String {
+        let plural = |n: u32| if n == 1 { "chapter" } else { "chapters" };
+        match (downloaded, self.skipped) {
+            (0, skipped) => format!(
+                "Nothing to download: {skipped} {} already on disk",
+                plural(skipped)
+            ),
+            (n, 0) => format!("Downloaded {n} {}", plural(n)),
+            (n, skipped) => format!("Downloaded {n} {} · {skipped} already on disk", plural(n)),
+        }
+    }
 }
 
 impl DownloadProgressState {
@@ -33,8 +58,9 @@ impl DownloadProgressState {
                 self.total = start.total_chapters;
                 self.current = 0;
                 self.label = start.series_title;
-                self.complete = None;
-                self.error = None;
+                self.finished = None;
+                self.cancelled = false;
+                self.skipped = start.skipped_chapters;
                 self.phase = Some(ChapterDownloadPhase::Downloading);
                 self.tick = 0;
             }
@@ -45,25 +71,27 @@ impl DownloadProgressState {
                 self.phase = Some(ch.phase);
                 self.tick = ch.tick;
             }
-            DownloadEvent::Complete(done) => {
-                if done.success {
-                    self.complete = Some(
-                        done.output_dir
-                            .unwrap_or_else(|| "Download complete".into()),
-                    );
-                } else {
-                    self.error = Some(done.error.unwrap_or_else(|| "Download failed".into()));
+            DownloadEvent::Complete(done) => match done.outcome {
+                DownloadOutcome::Finished {
+                    output_dir,
+                    skipped_chapters,
+                } => {
+                    self.finished = Some(FinishedDownload {
+                        dir: output_dir,
+                        skipped: skipped_chapters,
+                    });
                 }
-            }
+                DownloadOutcome::Cancelled => self.cancelled = true,
+            },
         }
     }
 
     pub(crate) fn is_visible(&self) -> bool {
-        self.total > 0 || self.complete.is_some() || self.error.is_some()
+        self.total > 0 || self.finished.is_some() || self.cancelled
     }
 
     pub(crate) fn progress_percent(&self) -> f32 {
-        if self.complete.is_some() {
+        if self.finished.is_some() {
             return 100.0;
         }
         if self.total == 0 {
@@ -168,6 +196,10 @@ pub(crate) struct DiscoverState {
     pub(crate) loading_chapters: bool,
     pub(crate) downloading: bool,
     pub(crate) convert_after: bool,
+    /// Fetch selected chapters again even when their folder already exists.
+    pub(crate) redownload: bool,
+    /// A cancel was requested for the running download.
+    pub(crate) cancelling: bool,
     /// Query the current `results` were fetched with; later pages reuse it even if the input changed.
     pub(crate) searched_query: String,
     /// Bumped whenever `results` are reset; a response from an older generation is stale.
@@ -308,14 +340,56 @@ impl DiscoverState {
         }
     }
 
+    /// Select or deselect a chapter. Only one release of a chapter number can
+    /// be downloaded, so selecting one replaces any other selected release of
+    /// the same number.
     pub(crate) fn toggle_chapter(&mut self, id: i64) {
-        if !self.selected_chapter_ids.remove(&id) {
-            self.selected_chapter_ids.insert(id);
+        if self.selected_chapter_ids.remove(&id) {
+            return;
         }
+        let Some(chosen) = self.chapters.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let number = chapter_dir_name(chosen);
+        let rivals: Vec<i64> = self
+            .chapters
+            .iter()
+            .filter(|c| c.id != id && chapter_dir_name(c) == number)
+            .map(|c| c.id)
+            .collect();
+        for rival in rivals {
+            self.selected_chapter_ids.remove(&rival);
+        }
+        self.selected_chapter_ids.insert(id);
     }
 
+    /// Select one release per chapter number: the first one in list order.
     pub(crate) fn select_all_chapters(&mut self) {
-        self.selected_chapter_ids = self.chapters.iter().map(|c| c.id).collect();
+        self.selected_chapter_ids = self.one_release_per_number();
+    }
+
+    /// Whether Select all would change nothing.
+    pub(crate) fn all_numbers_selected(&self) -> bool {
+        self.selected_chapter_ids == self.one_release_per_number()
+    }
+
+    fn one_release_per_number(&self) -> HashSet<i64> {
+        let mut seen = HashSet::new();
+        self.chapters
+            .iter()
+            .filter(|c| seen.insert(chapter_dir_name(c)))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Chapter numbers (as folder names) that more than one listed release shares.
+    pub(crate) fn duplicated_numbers(&self) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        self.chapters
+            .iter()
+            .map(chapter_dir_name)
+            .filter(|number| !seen.insert(number.clone()))
+            .collect()
     }
 
     pub(crate) fn clear_chapter_selection(&mut self) {
@@ -422,6 +496,7 @@ mod tests {
         dp.apply(DownloadEvent::Start(DownloadStartEvent {
             series_title: "Dorohedoro".into(),
             total_chapters: 4,
+            skipped_chapters: 1,
         }));
         assert!(dp.is_visible());
         assert_eq!(dp.progress_percent(), 8.0);
@@ -436,12 +511,113 @@ mod tests {
         assert_eq!(dp.progress_percent(), 50.0);
 
         dp.apply(DownloadEvent::Complete(DownloadCompleteEvent {
-            success: true,
-            error: None,
-            output_dir: Some("/tmp/dorohedoro".into()),
+            outcome: DownloadOutcome::Finished {
+                output_dir: "/tmp/dorohedoro".into(),
+                skipped_chapters: 1,
+            },
         }));
         assert_eq!(dp.progress_percent(), 100.0);
-        assert_eq!(dp.complete.as_deref(), Some("/tmp/dorohedoro"));
+        let finished = dp.finished.unwrap();
+        assert_eq!(finished.dir, "/tmp/dorohedoro");
+        assert_eq!(
+            finished.summary(4),
+            "Downloaded 4 chapters · 1 already on disk"
+        );
+    }
+
+    #[test]
+    fn cancelled_download_keeps_its_progress_and_restart_clears_it() {
+        let mut dp = DownloadProgressState::default();
+        dp.apply(DownloadEvent::Start(DownloadStartEvent {
+            series_title: "Dorohedoro".into(),
+            total_chapters: 4,
+            skipped_chapters: 0,
+        }));
+        dp.apply(DownloadEvent::Chapter(ChapterDownloadEvent {
+            current_chapter: "Chapter 1".into(),
+            current: 1,
+            total: 4,
+            phase: ChapterDownloadPhase::Complete,
+            tick: 1,
+        }));
+        dp.apply(DownloadEvent::Complete(DownloadCompleteEvent {
+            outcome: DownloadOutcome::Cancelled,
+        }));
+        assert!(dp.cancelled && dp.finished.is_none());
+        assert_eq!(dp.progress_percent(), 25.0);
+
+        dp.apply(DownloadEvent::Start(DownloadStartEvent {
+            series_title: "Dorohedoro".into(),
+            total_chapters: 2,
+            skipped_chapters: 0,
+        }));
+        assert!(!dp.cancelled);
+    }
+
+    #[test]
+    fn finished_summary_reports_skips() {
+        let finished = |skipped| FinishedDownload {
+            dir: String::new(),
+            skipped,
+        };
+        assert_eq!(finished(0).summary(1), "Downloaded 1 chapter");
+        assert_eq!(
+            finished(3).summary(0),
+            "Nothing to download: 3 chapters already on disk"
+        );
+    }
+
+    fn release(id: i64, number: f32, scanlator: &str) -> ChapterMeta {
+        ChapterMeta {
+            id,
+            name: format!("Ch {number}"),
+            chapter_number: number,
+            volume_number: None,
+            scanlator: Some(scanlator.into()),
+            downloaded: false,
+        }
+    }
+
+    fn with_duplicates() -> DiscoverState {
+        DiscoverState {
+            chapters: vec![
+                release(10, 2.0, "A"),
+                release(11, 2.0, "B"),
+                release(12, 1.0, "A"),
+                release(13, 1.5, "A"),
+                release(14, 1.0, "C"),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn select_all_picks_the_first_listed_release_of_each_number() {
+        let mut d = with_duplicates();
+        d.select_all_chapters();
+        let mut ids: Vec<i64> = d.selected_chapter_ids.iter().copied().collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![10, 12, 13]);
+        assert!(d.all_numbers_selected());
+    }
+
+    #[test]
+    fn selecting_a_release_replaces_a_rival_of_the_same_number() {
+        let mut d = with_duplicates();
+        d.toggle_chapter(10);
+        d.toggle_chapter(11);
+        assert_eq!(d.selected_chapter_ids, HashSet::from([11]));
+        d.toggle_chapter(11);
+        assert!(d.selected_chapter_ids.is_empty());
+    }
+
+    #[test]
+    fn duplicated_numbers_lists_shared_folder_names() {
+        let d = with_duplicates();
+        assert_eq!(
+            d.duplicated_numbers(),
+            HashSet::from(["001-2".to_string(), "001-1".to_string()])
+        );
     }
 
     #[test]

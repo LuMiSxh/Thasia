@@ -8,6 +8,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
+use thasia_runtime::discovery::chapter_dir_name;
 use thasia_source::suwayomi::SearchResult;
 
 impl AppRoot {
@@ -129,6 +130,7 @@ impl AppRoot {
             &self.discover.chapters
         };
         let selected_count = self.discover.selected_chapter_ids.len();
+        let duplicated = self.discover.duplicated_numbers();
         let downloaded_count = chapters.iter().filter(|c| c.downloaded).count();
         let scanlator_count = chapters
             .iter()
@@ -136,6 +138,7 @@ impl AppRoot {
             .collect::<HashSet<_>>()
             .len();
         let weak_mode = cx.entity().downgrade();
+        let weak_redownload = weak_mode.clone();
 
         let cover = match series
             .thumbnail_url
@@ -190,10 +193,27 @@ impl AppRoot {
         .icon(IconName::Download)
         .icon_size(px(15.))
         .busy(self.discover.downloading.then_some("Downloading…"))
-        .disabled(selected_count == 0)
+        .disabled(selected_count == 0 || self.discover.downloading)
         .on_click(cx.listener(|this, _, window, cx| {
             this.discover_download(window, cx);
         }));
+        let cancel = ui::Button::danger("detail-cancel-download", "Cancel")
+            .sm()
+            .icon(IconName::Square)
+            .busy(self.discover.cancelling.then_some("Stopping…"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.discover_cancel_download(cx);
+            }));
+        let redownload = ui::Toggle::new("detail-redownload", self.discover.redownload)
+            .label("Re-download chapters already on disk")
+            .on_change(move |checked, _, cx| {
+                if let Some(root) = weak_redownload.upgrade() {
+                    root.update(cx, |this, cx| {
+                        this.discover.redownload = checked;
+                        cx.notify();
+                    });
+                }
+            });
 
         let summary = v_flex()
             .flex_none()
@@ -252,7 +272,7 @@ impl AppRoot {
                                     .child(stat_cell("Chapters", chapters.len().to_string(), cx))
                                     .child(stat_cell("Selected", selected_count.to_string(), cx))
                                     .child(stat_cell(
-                                        "Downloaded",
+                                        "On server",
                                         downloaded_count.to_string(),
                                         cx,
                                     )),
@@ -278,7 +298,7 @@ impl AppRoot {
                                                     .icon(IconName::SquareCheck)
                                                     .disabled(
                                                         chapters.is_empty()
-                                                            || selected_count == chapters.len(),
+                                                            || self.discover.all_numbers_selected(),
                                                     )
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.discover.select_all_chapters();
@@ -296,19 +316,28 @@ impl AppRoot {
                                                     })),
                                             ),
                                     )
+                                    .child(redownload)
                                     .child(match layout {
                                         PaneLayout::Drawer => h_flex()
                                             .min_w_0()
                                             .items_center()
                                             .gap_2()
                                             .child(div().flex_1().min_w_0().child(mode))
+                                            .when(self.discover.downloading, |row| row.child(cancel))
                                             .child(download)
                                             .into_any_element(),
                                         PaneLayout::Docked => v_flex()
                                             .min_w_0()
                                             .gap_2()
                                             .child(mode)
-                                            .child(download.w_full())
+                                            .child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .when(self.discover.downloading, |row| {
+                                                        row.child(cancel)
+                                                    })
+                                                    .child(download.flex_1()),
+                                            )
                                             .into_any_element(),
                                     }),
                             ),
@@ -353,12 +382,17 @@ impl AppRoot {
                                 ch.name.clone()
                             };
                             let sub = format!(
-                                "{}{}",
+                                "{}{}{}",
                                 ch.scanlator
                                     .as_deref()
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or("No scanlator"),
-                                if ch.downloaded { " · downloaded" } else { "" }
+                                if ch.downloaded { " · on server" } else { "" },
+                                if duplicated.contains(&chapter_dir_name(ch)) {
+                                    " · duplicate number: one release per chapter"
+                                } else {
+                                    ""
+                                }
                             );
                             h_flex()
                                 .id(("ch-row", i))

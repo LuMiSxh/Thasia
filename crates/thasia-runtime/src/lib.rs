@@ -14,7 +14,7 @@ pub mod scan;
 pub mod settings;
 pub mod state;
 
-use crate::discovery::download_series;
+use crate::discovery::{ExistingChapters, download_series};
 use crate::error::AppResult;
 use crate::events::{ConversionEvent, ConversionSummary, DownloadEvent};
 use crate::state::{ConvState, ConvertOptions, DiscoveryState, StateError, VolumeEdit, VolumeMeta};
@@ -52,11 +52,26 @@ impl AppServices {
 
     pub fn cancel_conversion(&self) -> AppResult<()> {
         tracing::info!("conversion cancel requested");
+        self.request_cancel()
+    }
+
+    /// Stop the running chapter download; it reports `DownloadOutcome::Cancelled`.
+    pub fn cancel_download(&self) -> AppResult<()> {
+        tracing::info!("download cancel requested");
+        self.request_cancel()
+    }
+
+    fn request_cancel(&self) -> AppResult<()> {
         let state = self.conv.read()?;
         state
             .cancel
             .store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Make a downloaded series folder the convert source, as `convert_after` does.
+    pub fn use_downloaded_as_source(&self, dir: PathBuf) -> AppResult<()> {
+        discovery::adopt_as_source(&self.conv, dir)
     }
 
     pub fn last_output_dir(&self) -> AppResult<Option<PathBuf>> {
@@ -90,6 +105,7 @@ impl AppServices {
         manga_id: i64,
         chapters: Vec<thasia_source::suwayomi::ChapterMeta>,
         convert_after: bool,
+        existing: ExistingChapters,
         events: mpsc::UnboundedSender<DownloadEvent>,
     ) -> AppResult<()> {
         download_series(
@@ -98,6 +114,7 @@ impl AppServices {
             manga_id,
             chapters,
             convert_after,
+            existing,
             events,
         )
         .await

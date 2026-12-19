@@ -4,6 +4,8 @@ use crate::app::AppRoot;
 use crate::app::backend::settle;
 use crate::state::discover::{DiscoverTab, SearchRequest, resolve_selected_source};
 use gpui_kit::*;
+use std::path::Path;
+use thasia_runtime::discovery::ExistingChapters;
 use thasia_runtime::events::{DownloadEvent, RuntimeState};
 use thasia_runtime::settings::DiscoverPreferences;
 use thasia_source::suwayomi::SearchResult;
@@ -152,6 +154,9 @@ impl AppRoot {
         self.discover.loading_chapters = true;
         self.discover.detail_error = None;
         self.discover.download_error = None;
+        if !self.discover.downloading {
+            self.discover.download_progress = Default::default();
+        }
         cx.notify();
 
         let services = self.services.clone();
@@ -177,7 +182,13 @@ impl AppRoot {
             return;
         }
         let convert_after = self.discover.convert_after;
+        let existing = if self.discover.redownload {
+            ExistingChapters::Redownload
+        } else {
+            ExistingChapters::Skip
+        };
         self.discover.downloading = true;
+        self.discover.cancelling = false;
         self.discover.download_error = None;
         cx.notify();
 
@@ -185,7 +196,7 @@ impl AppRoot {
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<DownloadEvent>();
         let done = self.run_on_backend(async move {
             services
-                .download_series(series.id, chapters, convert_after, event_tx)
+                .download_series(series.id, chapters, convert_after, existing, event_tx)
                 .await
         });
 
@@ -204,6 +215,7 @@ impl AppRoot {
             let res = settle(done.await);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.discover.downloading = false;
+                this.discover.cancelling = false;
                 match res {
                     Ok(()) if convert_after => {
                         let title = series.title.clone();
@@ -211,12 +223,54 @@ impl AppRoot {
                         this.handoff_discovery_to_convert(title, window, cx);
                     }
                     Ok(()) => {}
+                    Err(_) if this.discover.download_progress.cancelled => {}
                     Err(err) => this.discover.download_error = Some(err),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub(crate) fn discover_cancel_download(&mut self, cx: &mut Context<Self>) {
+        if !self.discover.downloading || self.discover.cancelling {
+            return;
+        }
+        self.discover.cancelling = true;
+        if let Err(err) = self.services.cancel_download() {
+            tracing::warn!(error = %err, "could not request download cancel");
+            self.discover.cancelling = false;
+            self.discover.download_error = Some(err.to_string());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn discover_open_download_folder(&self, cx: &mut Context<Self>) {
+        if let Some(finished) = &self.discover.download_progress.finished {
+            cx.open_with_system(Path::new(&finished.dir));
+        }
+    }
+
+    /// Send the finished raw download through the convert wizard, as
+    /// "Continue to convert" does.
+    pub(crate) fn discover_convert_downloaded(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(series), Some(finished)) = (
+            self.discover.selected_series.clone(),
+            self.discover.download_progress.finished.clone(),
+        ) else {
+            return;
+        };
+        if let Err(err) = self.services.use_downloaded_as_source(finished.dir.into()) {
+            self.discover.download_error = Some(err.to_string());
+            cx.notify();
+            return;
+        }
+        self.discover_close_series(window, cx);
+        self.handoff_discovery_to_convert(series.title, window, cx);
     }
 
     // Extensions manager

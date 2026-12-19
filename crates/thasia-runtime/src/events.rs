@@ -96,7 +96,10 @@ pub struct ConversionSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadStartEvent {
     pub series_title: String,
+    /// Chapters that will actually be fetched.
     pub total_chapters: u32,
+    /// Selected chapters left alone because they are already on disk.
+    pub skipped_chapters: u32,
 }
 
 /// Phase of an in-progress chapter download batch.
@@ -111,6 +114,7 @@ pub enum ChapterDownloadPhase {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChapterDownloadEvent {
+    /// Human-readable chapter label, e.g. `Chapter 12 · Title`.
     pub current_chapter: String,
     pub current: u32,
     pub total: u32,
@@ -120,9 +124,17 @@ pub struct ChapterDownloadEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadCompleteEvent {
-    pub success: bool,
-    pub error: Option<String>,
-    pub output_dir: Option<String>,
+    pub outcome: DownloadOutcome,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DownloadOutcome {
+    Finished {
+        /// The series folder the chapters were written to.
+        output_dir: String,
+        skipped_chapters: u32,
+    },
+    Cancelled,
 }
 
 /// Events emitted by `AppServices::download_series`.
