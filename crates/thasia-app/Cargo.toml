@@ -29,3 +29,25 @@ tracing = { workspace = true }
 tracing-appender = "0.2"
 tracing-subscriber = { workspace = true }
 sys-locale = "0.3.2"
+
+[package.metadata.packager]
+product-name = "Thasia"
+identifier = "com.lumisxh.thasia"
+description = "Manga downloader and converter"
+category = "Utility"
+authors = ["LuMiSxh"]
+out-dir = "../../target/packager"
+binaries-dir = "../../target/release"
+before-packaging-command = "cargo build --release -p thasia-app"
+icons = [
+  "icons/32x32.png",
+  "icons/128x128.png",
+  "icons/128x128@2x.png",
+  "icons/icon.icns",
+  "icons/icon.ico",
+]
+binaries = [{ path = "thasia", main = true }]
+formats = ["app", "dmg", "nsis", "deb", "appimage"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "15.0"
