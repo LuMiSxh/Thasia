@@ -38,6 +38,8 @@ impl AppRoot {
         let weak_mkdir = cx.entity().downgrade();
         let weak_skip = cx.entity().downgrade();
         let weak_hints = cx.entity().downgrade();
+        let weak_updates = cx.entity().downgrade();
+        let available_update = self.available_update.clone();
 
         let [core_encoding, advanced_encoding] =
             self.render_encoding_controls(EncodingTarget::Settings, cx);
@@ -300,6 +302,39 @@ impl AppRoot {
                                                 }),
                                             ),
                                     ),
+                            )
+                            .child(
+                                ui::Section::new("Updates")
+                                    .description("Thasia is not signed and does not update itself.")
+                                    .child(
+                                        ui::FieldRow::horizontal("Check for updates at startup")
+                                            .hint("Ask GitHub whether a newer release exists")
+                                            .child(
+                                                ui::Toggle::new(
+                                                    "setting-check-for-updates",
+                                                    user.check_for_updates,
+                                                )
+                                                .on_change(move |checked, _, cx| {
+                                                    if let Some(root) = weak_updates.upgrade() {
+                                                        root.update(cx, |this, cx| {
+                                                            this.set_check_for_updates(checked, cx);
+                                                        });
+                                                    }
+                                                }),
+                                            ),
+                                    )
+                                    .when_some(available_update, |section, update| {
+                                        section.child(
+                                            ui::Button::secondary(
+                                                "settings-update-available",
+                                                format!("Version {} is available", update.version),
+                                            )
+                                            .trailing_icon(IconName::ExternalLink)
+                                            .on_click(move |_, _, cx| {
+                                                crate::app::update::open_release_page(&update, cx);
+                                            }),
+                                        )
+                                    }),
                             ),
                     ),
             )

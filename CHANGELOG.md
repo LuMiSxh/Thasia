@@ -7,6 +7,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An update notice on the home screen and in Settings when a newer release is published on GitHub, with a link to the release page. A setting turns the startup check off.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

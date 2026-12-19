@@ -16,6 +16,7 @@ thasia-source = { path = "../thasia-source" }
 
 dirs = "5"
 ordered-float = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { workspace = true }
 serde_json = "1"
 tempfile = { workspace = true }

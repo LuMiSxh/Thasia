@@ -36,6 +36,8 @@ pub struct UserSettings {
     /// Leave volumes whose output file already exists untouched.
     pub skip_existing: bool,
     pub show_key_hints: bool,
+    /// Look for a newer release on GitHub at startup.
+    pub check_for_updates: bool,
     /// Pre-filled in the wizard setup step. Empty = no default.
     pub default_output_dir: String,
 }
@@ -63,6 +65,7 @@ impl Default for UserSettings {
             split_double_page: false,
             skip_existing: true,
             show_key_hints: true,
+            check_for_updates: true,
             default_output_dir: String::new(),
         }
     }
@@ -234,6 +237,7 @@ mod tests {
         assert!(settings.skip_existing);
         assert_eq!(settings.volume_separator, " - ");
         assert!(settings.show_key_hints);
+        assert!(settings.check_for_updates);
         assert_eq!(settings.max_width, None);
     }
 
