@@ -121,6 +121,7 @@ pub(crate) struct AppRoot {
     pub(crate) extensions_dialog: ui::DialogFocus,
     pub(crate) series_dialog: ui::DialogFocus,
     pub(crate) uninstall_dialog: ui::DialogFocus,
+    pub(crate) cancel_dialog: ui::DialogFocus,
 
     pub(crate) _subscriptions: Vec<Subscription>,
     pub(crate) _tasks: Vec<Task<()>>,
@@ -137,7 +138,7 @@ impl AppRoot {
         dark: bool,
     ) -> Self {
         let focus_handle = cx.focus_handle().tab_stop(true);
-        let wizard = WizardState::from_settings(&prefs.user);
+        let wizard = WizardState::from_settings(&prefs.user, &prefs.last_output_dir);
 
         let settings_separator_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -246,6 +247,7 @@ impl AppRoot {
             extensions_dialog: ui::DialogFocus::new(cx),
             series_dialog: ui::DialogFocus::new(cx),
             uninstall_dialog: ui::DialogFocus::new(cx),
+            cancel_dialog: ui::DialogFocus::new(cx),
             _subscriptions: Vec::new(),
             _tasks: Vec::new(),
         };
@@ -833,10 +835,7 @@ impl AppRoot {
             return;
         }
         if self.wizard.current_step == WizardStepId::Convert {
-            if matches!(
-                self.wizard.run.phase,
-                ConversionPhase::Done | ConversionPhase::Partial
-            ) {
+            if self.wizard.run.phase == ConversionPhase::Done {
                 self.wizard_start_over(window, cx);
             }
         } else {
@@ -849,7 +848,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.route != Route::Convert || !self.wizard_cancel_transient(window, cx) {
+        if self.route != Route::Convert
+            || !(self.wizard_cancel_transient(window, cx) || self.wizard_ask_cancel_conversion(cx))
+        {
             cx.propagate();
         }
     }

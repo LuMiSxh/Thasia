@@ -16,6 +16,7 @@ impl AppRoot {
         let run = &self.wizard.run;
         let done_count = run.done_count();
         let failed_count = run.failed_count();
+        let skipped_count = run.skipped_count();
         let current_pages = run.current_pages();
         let total_pages = run.total_pages();
         let pages_per_sec = if run.elapsed_secs > 0.001 {
@@ -41,13 +42,15 @@ impl AppRoot {
         };
         let description = match run.phase {
             ConversionPhase::Done => format!(
-                "{done_count} volume{} written in {:.1}s",
+                "{done_count} volume{} written{} in {:.1}s",
                 if done_count == 1 { "" } else { "s" },
+                skipped_note(skipped_count),
                 run.elapsed_secs
             ),
             ConversionPhase::Partial => {
                 format!(
-                    "{done_count} written · {failed_count} failed · {:.1}s",
+                    "{done_count} written · {failed_count} failed{} · {:.1}s",
+                    skipped_note(skipped_count),
                     run.elapsed_secs
                 )
             }
@@ -116,7 +119,7 @@ impl AppRoot {
             let vol_section = ui::Section::new("Volumes")
                 .description(format!(
                     "{} of {} finished",
-                    done_count + failed_count,
+                    done_count + failed_count + skipped_count,
                     run.volumes.len()
                 ))
                 .children(run.volumes.iter().enumerate().map(|(i, vol)| {
@@ -137,6 +140,9 @@ impl AppRoot {
                             Some(IconName::Square),
                             "Cancelled".into(),
                         ),
+                        Some(VolumeStatus::Skipped) => {
+                            status_badge(BadgeTone::Default, None, "Already exists".into())
+                        }
                         None => status_badge(
                             BadgeTone::Default,
                             None,
@@ -266,12 +272,12 @@ impl AppRoot {
         }
 
         if run.phase == ConversionPhase::Partial {
-            notices = notices.child(ui::Alert::new(palette.warning).title("Some volumes failed").body("Completed volumes were kept. Review the failed volume above, then go back to adjust and retry."));
+            notices = notices.child(ui::Alert::new(palette.warning).title("Some volumes failed").body("Completed volumes were kept. Retry the failed volumes, or go back to adjust settings first."));
         } else if run.phase == ConversionPhase::Cancelled {
             notices = notices.child(
                 ui::Alert::new(palette.warning)
                     .title("Stopped safely")
-                    .body("Finished volumes were kept; the in-progress volume was discarded."),
+                    .body("Finished volumes were kept; the in-progress volume was discarded. Retry to convert the rest."),
             );
         }
         if let Some(err) = &run.open_error {
@@ -298,7 +304,7 @@ impl AppRoot {
             );
         }
 
-        let has_outputs = !run.outputs().is_empty();
+        let has_outputs = !run.outputs().is_empty() || skipped_count > 0;
         let open_output = |id: &'static str, disabled: bool, cx: &mut Context<Self>| {
             ui::Button::secondary(id, "Open output")
                 .icon(IconName::FolderOpen)
@@ -322,33 +328,47 @@ impl AppRoot {
                     .icon(IconName::Square)
                     .busy(run.cancelling.then_some("Stopping…"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.wizard_cancel_conversion(cx);
+                        this.wizard_ask_cancel_conversion(cx);
                     })),
             ),
-            ConversionPhase::Error | ConversionPhase::Cancelled => footer_row
-                .child(
-                    ui::Button::secondary("run-back", "Back")
-                        .icon(IconName::ArrowLeft)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.wizard_back_from_run(window, cx);
-                        })),
-                )
-                .child(div().flex_1())
-                .when(has_outputs, |row| {
-                    row.child(open_output("run-open-output", false, cx))
-                }),
-            ConversionPhase::Done | ConversionPhase::Partial => footer_row
+            ConversionPhase::Error | ConversionPhase::Cancelled | ConversionPhase::Partial => {
+                let retry_label = if run.phase == ConversionPhase::Cancelled {
+                    "Retry remaining"
+                } else {
+                    "Retry failed"
+                };
+                let can_retry = run.phase != ConversionPhase::Error;
+                footer_row
+                    .child(
+                        ui::Button::secondary("run-back", "Back")
+                            .icon(IconName::ArrowLeft)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.wizard_back_from_run(window, cx);
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .when(has_outputs, |row| {
+                        row.child(open_output("run-open-output", false, cx))
+                    })
+                    .when(can_retry, |row| {
+                        row.child(
+                            ui::Button::secondary("run-retry", retry_label)
+                                .icon(IconName::RotateCw)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.wizard_retry_conversion(window, cx);
+                                })),
+                        )
+                    })
+                    .when(run.phase == ConversionPhase::Partial, |row| {
+                        row.child(start_over_button(cx))
+                    })
+            }
+            ConversionPhase::Done => footer_row
                 .child(open_output("run-open-output-done", !has_outputs, cx))
-                .child(
-                    ui::Button::primary("run-start-over", "Start over")
-                        .icon(IconName::RefreshCw)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.wizard_start_over(window, cx);
-                        })),
-                ),
+                .child(start_over_button(cx)),
         };
 
-        self.wizard_step_shell(
+        let shell = self.wizard_step_shell(
             title,
             description,
             StepFooter::Custom(footer.into_any_element()),
@@ -361,7 +381,89 @@ impl AppRoot {
                 .child(notices),
             window,
             cx,
-        )
+        );
+        div()
+            .relative()
+            .size_full()
+            .child(shell)
+            .when(run.confirm_cancel, |root| {
+                root.child(self.render_cancel_dialog(cx))
+            })
+            .into_any_element()
+    }
+
+    /// Confirmation before a running conversion is stopped.
+    fn render_cancel_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.lumi();
+        let discarded = match self.wizard.run.in_progress_volume() {
+            Some(volume) => format!(
+                "{} is still being converted and will be discarded.",
+                volume.name
+            ),
+            None => "The conversion stops before the next volume starts.".into(),
+        };
+        let weak = cx.entity().downgrade();
+        let dismiss = {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| this.wizard_dismiss_cancel(window, cx));
+            }
+        };
+        let confirm = move |window: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| this.wizard_confirm_cancel(window, cx));
+        };
+
+        ui::Dialog::new("cancel-conversion-dialog", &self.cancel_dialog)
+            .title("Stop converting?")
+            .width(px(448.))
+            // No Enter-to-confirm: stopping discards work, so it takes a deliberate click.
+            .on_dismiss(dismiss.clone())
+            .child(
+                v_flex()
+                    .gap_4()
+                    .p_4()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .text_color(palette.text_muted)
+                            .child(format!(
+                                "{discarded} Volumes that already finished are kept."
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                ui::Button::secondary("cancel-dialog-keep", "Keep converting")
+                                    .on_click(move |_, window, cx| dismiss(window, cx)),
+                            )
+                            .child(
+                                ui::Button::danger("cancel-dialog-stop", "Stop conversion")
+                                    .icon(IconName::Square)
+                                    .on_click(move |_, window, cx| confirm(window, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn start_over_button(cx: &mut Context<AppRoot>) -> ui::Button {
+    ui::Button::primary("run-start-over", "Start over")
+        .icon(IconName::RefreshCw)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.wizard_start_over(window, cx);
+        }))
+}
+
+/// " · N skipped" when volumes were left alone because their output existed.
+fn skipped_note(skipped: u32) -> String {
+    if skipped == 0 {
+        String::new()
+    } else {
+        format!(" · {skipped} skipped")
     }
 }
 

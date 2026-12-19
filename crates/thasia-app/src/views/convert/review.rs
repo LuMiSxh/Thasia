@@ -1,6 +1,7 @@
 use super::{NextAction, StepFooter, fr};
 use crate::app::AppRoot;
 use crate::state::wizard::{TransformFlags, active_transform_labels};
+use crate::theme::ActiveLumi as _;
 use crate::views::ui;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -173,9 +174,11 @@ impl AppRoot {
                 )
             }));
 
-        let body = ui::Sections::new()
-            .child(conversion_section)
-            .child(pipeline_section);
+        let mut body = ui::Sections::new().child(conversion_section);
+        if let Some(existing_section) = self.render_existing_outputs_section(cx) {
+            body = body.child(existing_section);
+        }
+        let body = body.child(pipeline_section);
 
         self.wizard_step_shell(
             "Review",
@@ -185,5 +188,58 @@ impl AppRoot {
             window,
             cx,
         )
+    }
+
+    /// Lists the volumes whose output already exists, with the choice to skip or replace them.
+    fn render_existing_outputs_section(&self, cx: &mut Context<Self>) -> Option<ui::Section> {
+        let existing = &self.wizard.existing_outputs;
+        if existing.is_empty() {
+            return None;
+        }
+        let palette = cx.lumi();
+        let skip = self.wizard.skip_existing;
+        let weak = cx.entity().downgrade();
+        let consequence = if skip {
+            "They will be left untouched and only the missing volumes are converted."
+        } else {
+            "They will be replaced."
+        };
+        Some(
+            ui::Section::new("Existing outputs")
+                .description(format!(
+                    "{} of {} volumes already exist in the destination",
+                    existing.len(),
+                    self.wizard.page_edits.len()
+                ))
+                .child(
+                    ui::Alert::new(palette.warning)
+                        .title(existing_titles(existing))
+                        .body(consequence),
+                )
+                .child(
+                    ui::Toggle::new("review-skip-existing", skip)
+                        .label("Skip volumes that already exist")
+                        .on_change(move |checked, _, cx| {
+                            if let Some(root) = weak.upgrade() {
+                                root.update(cx, |this, cx| this.set_skip_existing(checked, cx));
+                            }
+                        }),
+                ),
+        )
+    }
+}
+
+/// The first few existing volume names, then how many more there are.
+fn existing_titles(existing: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let names = existing
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match existing.len().saturating_sub(SHOWN) {
+        0 => names,
+        more => format!("{names} and {more} more"),
     }
 }

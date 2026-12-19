@@ -36,6 +36,7 @@ impl AppRoot {
         let weak_bundle = cx.entity().downgrade();
         let weak_hide = cx.entity().downgrade();
         let weak_mkdir = cx.entity().downgrade();
+        let weak_skip = cx.entity().downgrade();
         let weak_hints = cx.entity().downgrade();
 
         let [core_encoding, advanced_encoding] =
@@ -164,7 +165,7 @@ impl AppRoot {
                                                 }),
                                             ),
                                     )
-                                    .when(user.container == OutputFormat::Epub, |section| {
+                                    .when(user.container != OutputFormat::Raw, |section| {
                                         section.child(
                                             ui::FieldRow::horizontal("Reading direction").child(
                                                 ui::SegmentedControl::new(
@@ -252,6 +253,24 @@ impl AppRoot {
                                                         root.update(cx, |this, cx| {
                                                             this.prefs.user.create_directory =
                                                                 checked;
+                                                            this.commit_settings(cx);
+                                                        });
+                                                    }
+                                                }),
+                                            ),
+                                    )
+                                    .child(
+                                        ui::FieldRow::horizontal("Skip existing outputs")
+                                            .hint("Leave volumes that already exist in the destination untouched")
+                                            .child(
+                                                ui::Toggle::new(
+                                                    "settings-skip-existing",
+                                                    user.skip_existing,
+                                                )
+                                                .on_change(move |checked, _, cx| {
+                                                    if let Some(root) = weak_skip.upgrade() {
+                                                        root.update(cx, |this, cx| {
+                                                            this.prefs.user.skip_existing = checked;
                                                             this.commit_settings(cx);
                                                         });
                                                     }

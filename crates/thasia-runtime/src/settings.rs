@@ -33,6 +33,8 @@ pub struct UserSettings {
     pub moire_reduction: bool,
     pub eink_dither: bool,
     pub split_double_page: bool,
+    /// Leave volumes whose output file already exists untouched.
+    pub skip_existing: bool,
     pub show_key_hints: bool,
     /// Pre-filled in the wizard setup step. Empty = no default.
     pub default_output_dir: String,
@@ -41,10 +43,10 @@ pub struct UserSettings {
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
-            image_format: ImageFormat::Avif,
+            image_format: ImageFormat::Webp,
             quality_profile: QualityProfile::High,
             container: OutputFormat::Cbz,
-            direction: Direction::Ltr,
+            direction: Direction::Rtl,
             bundle: BundleMode::Auto,
             volume_separator: " - ".to_string(),
             hide_single_volume: false,
@@ -59,6 +61,7 @@ impl Default for UserSettings {
             moire_reduction: false,
             eink_dither: false,
             split_double_page: false,
+            skip_existing: true,
             show_key_hints: true,
             default_output_dir: String::new(),
         }
@@ -171,6 +174,8 @@ pub struct UiPreferences {
     pub window_bounds: Option<SavedWindowBounds>,
     pub sidebar_collapsed: bool,
     pub discover: DiscoverPreferences,
+    /// Output folder of the most recent conversion. Empty = none yet.
+    pub last_output_dir: String,
 }
 
 impl Default for UiPreferences {
@@ -181,6 +186,7 @@ impl Default for UiPreferences {
             window_bounds: None,
             sidebar_collapsed: false,
             discover: DiscoverPreferences::default(),
+            last_output_dir: String::new(),
         }
     }
 }
@@ -221,9 +227,11 @@ mod tests {
     #[test]
     fn defaults_match_wizard_contract() {
         let settings = UserSettings::default();
-        assert_eq!(settings.image_format, ImageFormat::Avif);
+        assert_eq!(settings.image_format, ImageFormat::Webp);
         assert_eq!(settings.quality_profile, QualityProfile::High);
         assert_eq!(settings.container, OutputFormat::Cbz);
+        assert_eq!(settings.direction, Direction::Rtl);
+        assert!(settings.skip_existing);
         assert_eq!(settings.volume_separator, " - ");
         assert!(settings.show_key_hints);
         assert_eq!(settings.max_width, None);
@@ -328,6 +336,7 @@ mod tests {
                 source_id: "1234".into(),
                 query: "dorohedoro".into(),
             },
+            last_output_dir: "/tmp/converted".into(),
         };
         prefs.save(&path).unwrap();
 
@@ -336,6 +345,7 @@ mod tests {
         assert_eq!(json["imageFormat"], "Webp");
         assert_eq!(json["sidebarCollapsed"], true);
         assert_eq!(json["discover"]["sourceId"], "1234");
+        assert_eq!(json["lastOutputDir"], "/tmp/converted");
         assert_eq!(UiPreferences::load(&path), prefs);
     }
 
@@ -350,5 +360,12 @@ mod tests {
         assert!(!prefs.sidebar_collapsed);
         assert!(prefs.window_bounds.is_none());
         assert_eq!(prefs.discover, DiscoverPreferences::default());
+        assert_eq!(prefs.last_output_dir, "");
+    }
+
+    #[test]
+    fn saved_avif_format_survives_the_webp_default() {
+        let settings: UserSettings = serde_json::from_str(r#"{"imageFormat":"Avif"}"#).unwrap();
+        assert_eq!(settings.image_format, ImageFormat::Avif);
     }
 }

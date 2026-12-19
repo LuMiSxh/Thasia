@@ -55,9 +55,9 @@ pub struct ProcessingStats {
 #[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum ImageFormat {
     /// AVIF (AV1 Image Format) — best compression, slowest encoding.
-    #[default]
     Avif,
     /// WebP — good compression, faster than AVIF.
+    #[default]
     Webp,
     /// Keep original format without re-encoding.
     Original,
@@ -115,13 +115,13 @@ pub enum OutputFormat {
     Raw,
 }
 
-/// EPUB reading direction.
+/// Reading direction, written into EPUB and CBZ metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum Direction {
     /// Left-to-right (Western comics, manhwa).
-    #[default]
     Ltr,
     /// Right-to-left (manga, manhua).
+    #[default]
     Rtl,
 }

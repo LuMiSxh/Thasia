@@ -8,11 +8,13 @@ use crate::events::{
 };
 use crate::state::{ConvState, ConvertOptions, VolumeEdit};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
-use thasia_core::prelude::{ParsedImage, VolumeNaming, apply_naming, sanitize_filename_component};
+use thasia_core::prelude::{
+    ParsedImage, VolumeNaming, VolumePlan, apply_naming, sanitize_filename_component,
+};
 use thasia_processor::EncodeOptions;
 use thasia_source::LocalSource;
 
@@ -38,12 +40,7 @@ pub(crate) async fn run_conversion(
         return Err(ConvertError::EmptyPlan);
     }
 
-    let naming = VolumeNaming {
-        name: &options.output_name,
-        separator: &options.volume_separator,
-        hide_single_volume: options.hide_single_volume,
-    };
-    let plans = apply_naming(groups, &naming);
+    let plans = name_volumes(&options, groups);
     let total_volumes = plans.len() as u32;
 
     let out_root = output_root(&options)?;
@@ -61,6 +58,7 @@ pub(crate) async fn run_conversion(
 
     let mut successful = 0u32;
     let mut failed = 0u32;
+    let mut skipped = 0u32;
     let mut conversion_stats = ConversionStats::default();
     let mut outputs = Vec::new();
     let mut cancelled = false;
@@ -77,10 +75,25 @@ pub(crate) async fn run_conversion(
             total_volumes,
         }));
 
+        if options.skip_existing {
+            let existing = planned_output(&options, &out_root, &plan.display_name)?;
+            if output_exists(&existing).await {
+                skipped += 1;
+                tracing::info!(volume = vol_num, output = %existing.display(), "output exists, skipping volume");
+                events.emit(ConversionEvent::VolumeCompleted(VolumeCompleteEvent {
+                    volume_num: vol_num,
+                    status: VolumeStatus::Skipped,
+                    error: None,
+                    output_path: Some(existing.to_string_lossy().into_owned()),
+                }));
+                continue;
+            }
+        }
+
         let result = convert_volume(
             plan,
             &out_root,
-            package,
+            &package,
             encode_opts,
             snapshot.source.clone(),
             snapshot.cancel.clone(),
@@ -133,6 +146,7 @@ pub(crate) async fn run_conversion(
         ?status,
         successful,
         failed,
+        skipped,
         pages = conversion_stats.pages,
         input_bytes = conversion_stats.input_bytes,
         output_bytes = conversion_stats.output_bytes,
@@ -150,13 +164,14 @@ pub(crate) async fn run_conversion(
 
     {
         let mut state = state.write()?;
-        state.last_output_dir = (!outputs.is_empty()).then(|| out_root.clone());
+        state.last_output_dir = (!outputs.is_empty() || skipped > 0).then(|| out_root.clone());
     }
 
     Ok(ConversionSummary {
         status,
         successful,
         failed,
+        skipped,
         duration_secs: start.elapsed().as_secs_f64(),
         total_pages: conversion_stats.pages,
         input_bytes: conversion_stats.input_bytes,
@@ -169,6 +184,50 @@ pub(crate) async fn run_conversion(
         encode_ms: duration_ms(conversion_stats.encode_time),
         outputs,
     })
+}
+
+fn name_volumes(options: &ConvertOptions, groups: Vec<(u32, Vec<ParsedImage>)>) -> Vec<VolumePlan> {
+    let naming = VolumeNaming {
+        name: &options.output_name,
+        separator: &options.volume_separator,
+        hide_single_volume: options.hide_single_volume,
+    };
+    apply_naming(groups, &naming)
+}
+
+fn planned_output(
+    options: &ConvertOptions,
+    out_root: &Path,
+    display_name: &str,
+) -> ConvertResult<PathBuf> {
+    Ok(thasia_packager::output_path(
+        options.output_format,
+        out_root,
+        display_name,
+    )?)
+}
+
+async fn output_exists(path: &Path) -> bool {
+    tokio::fs::try_exists(path).await.unwrap_or_else(|error| {
+        tracing::debug!(path = %path.display(), %error, "could not check for an existing output");
+        false
+    })
+}
+
+/// Display names of the `volumes` whose output already exists at the destination.
+pub(crate) async fn existing_outputs(
+    options: &ConvertOptions,
+    volumes: &[u32],
+) -> ConvertResult<Vec<String>> {
+    let out_root = output_root(options)?;
+    let groups = volumes.iter().map(|&volume| (volume, Vec::new())).collect();
+    let mut existing = Vec::new();
+    for plan in name_volumes(options, groups) {
+        if output_exists(&planned_output(options, &out_root, &plan.display_name)?).await {
+            existing.push(plan.display_name);
+        }
+    }
+    Ok(existing)
 }
 
 fn conversion_state_snapshot(state: &RwLock<ConvState>) -> ConvertResult<ConversionStateSnapshot> {
@@ -227,9 +286,12 @@ struct ConversionStateSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{PageEditEntry, PageEditSource};
     use thasia_core::prelude::{
-        BundleMode, ColorEnhanceMode, Direction, ImageFormat, OutputFormat, SharpenMode,
+        BundleMode, ChapterIdentifier, ColorEnhanceMode, Direction, DiscoveredImage, ImageFormat,
+        OutputFormat, SharpenMode,
     };
+    use tokio::sync::mpsc;
 
     fn options() -> ConvertOptions {
         ConvertOptions {
@@ -253,7 +315,137 @@ mod tests {
             bundle: BundleMode::Auto,
             volume_separator: " - ".into(),
             hide_single_volume: false,
+            skip_existing: false,
         }
+    }
+
+    const PNG_1X1: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    fn page(source: &Path, name: &str) -> ParsedImage {
+        std::fs::write(source.join(name), PNG_1X1).unwrap();
+        ParsedImage {
+            source: DiscoveredImage {
+                absolute_path: source.join(name),
+                relative_path: name.into(),
+            },
+            identifier: ChapterIdentifier {
+                volume: Some(1),
+                chapter: None,
+            },
+            page_number: 0.0,
+            is_cover: true,
+        }
+    }
+
+    fn two_volume_state(source: &Path) -> RwLock<ConvState> {
+        RwLock::new(ConvState {
+            scan_result: Some(vec![
+                (1, vec![page(source, "a.png")]),
+                (2, vec![page(source, "b.png")]),
+            ]),
+            source: Some(Arc::new(LocalSource::new(source.to_path_buf()))),
+            ..ConvState::default()
+        })
+    }
+
+    fn whole_volume_edits() -> Vec<VolumeEdit> {
+        [1, 2]
+            .map(|volume_num| VolumeEdit {
+                volume_num,
+                pages: vec![PageEditEntry {
+                    source: PageEditSource::Original {
+                        page_index: 0,
+                        source_volume_num: None,
+                    },
+                    excluded: false,
+                }],
+            })
+            .into()
+    }
+
+    fn skip_options(output_dir: &Path, skip_existing: bool) -> ConvertOptions {
+        ConvertOptions {
+            output_dir: output_dir.to_string_lossy().into_owned(),
+            create_directory: false,
+            image_format: ImageFormat::Original,
+            output_format: OutputFormat::Cbz,
+            skip_existing,
+            ..options()
+        }
+    }
+
+    #[tokio::test]
+    async fn skip_existing_leaves_finished_volumes_alone_and_converts_the_rest() {
+        let (source, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let finished = out.path().join("Series 01 - 1.cbz");
+        std::fs::write(&finished, b"previous").unwrap();
+        let (sink, mut received) = mpsc::unbounded_channel();
+
+        let summary = run_conversion(
+            skip_options(out.path(), true),
+            whole_volume_edits(),
+            &two_volume_state(source.path()),
+            &ConversionEvents::new(sink),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&finished).unwrap(), b"previous");
+        assert_eq!(
+            (summary.successful, summary.failed, summary.skipped),
+            (1, 0, 1)
+        );
+        assert_eq!(summary.status, ConversionStatus::Completed);
+        assert_eq!(summary.outputs.len(), 1);
+        assert!(out.path().join("Series 01 - 2.cbz").exists());
+        let mut statuses = Vec::new();
+        while let Ok(event) = received.try_recv() {
+            if let ConversionEvent::VolumeCompleted(done) = event {
+                statuses.push((done.volume_num, done.status));
+            }
+        }
+        assert_eq!(
+            statuses,
+            [(1, VolumeStatus::Skipped), (2, VolumeStatus::Completed)]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_skip_existing_every_volume_is_rewritten() {
+        let (source, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let finished = out.path().join("Series 01 - 1.cbz");
+        std::fs::write(&finished, b"previous").unwrap();
+        let (sink, _received) = mpsc::unbounded_channel();
+
+        let summary = run_conversion(
+            skip_options(out.path(), false),
+            whole_volume_edits(),
+            &two_volume_state(source.path()),
+            &ConversionEvents::new(sink),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!((summary.successful, summary.skipped), (2, 0));
+        assert_eq!(&std::fs::read(&finished).unwrap()[..2], b"PK");
+    }
+
+    #[tokio::test]
+    async fn existing_outputs_names_the_volumes_already_on_disk() {
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join("Series 01 - 2.cbz"), b"previous").unwrap();
+
+        let existing = existing_outputs(&skip_options(out.path(), true), &[1, 2])
+            .await
+            .unwrap();
+
+        assert_eq!(existing, ["Series 01 - 2"]);
     }
 
     #[test]

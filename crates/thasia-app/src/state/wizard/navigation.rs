@@ -67,6 +67,8 @@ impl WizardState {
                         BlockedField::Source,
                         "Choose a source folder or archive",
                     ));
+                } else if let Some(message) = unsupported_archive_message(self.source_path.trim()) {
+                    blockers.push(Blocker::new(BlockedField::Source, message));
                 }
                 if self.output_dir.trim().is_empty() {
                     blockers.push(Blocker::new(

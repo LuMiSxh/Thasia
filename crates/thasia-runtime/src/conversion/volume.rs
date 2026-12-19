@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use thasia_core::prelude::{OutputFormat, ProcessedImage, VolumePlan};
-use thasia_packager::{CbzGenerator, EpubGenerator, Generator, RawGenerator};
+use thasia_core::prelude::{BundleMode, Direction, OutputFormat, ProcessedImage, VolumePlan};
+use thasia_packager::{CbzGenerator, ComicMetadata, EpubGenerator, Generator, RawGenerator};
 use thasia_processor::{EncodeOptions, start_pipeline_with_cancel};
 use thasia_source::LocalSource;
 
@@ -30,10 +30,12 @@ pub(crate) struct VolumeConversionResult {
     pub(crate) output: ConversionOutput,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct PackageSelection {
     output_format: OutputFormat,
-    direction: thasia_core::prelude::Direction,
+    direction: Direction,
+    bundle: BundleMode,
+    series: String,
 }
 
 impl From<&ConvertOptions> for PackageSelection {
@@ -41,6 +43,8 @@ impl From<&ConvertOptions> for PackageSelection {
         Self {
             output_format: options.output_format,
             direction: options.direction,
+            bundle: options.bundle,
+            series: options.output_name.trim().to_string(),
         }
     }
 }
@@ -78,7 +82,7 @@ impl ConversionStats {
 pub(crate) async fn convert_volume(
     plan: VolumePlan,
     out_root: &Path,
-    package: PackageSelection,
+    package: &PackageSelection,
     encode_opts: EncodeOptions,
     source: Arc<LocalSource>,
     cancel: Arc<AtomicBool>,
@@ -106,7 +110,7 @@ pub(crate) async fn convert_volume(
 
     let mut rx_processed =
         start_pipeline_with_cancel(source, rx_parsed, encode_opts, cancel.clone()).await;
-    let mut pkg = package_generator(package);
+    let mut pkg = package_generator(package, vol_num);
 
     pkg.init(out_root, &display_name).await?;
     let output_path = pkg.output_path().ok_or(ConvertError::MissingOutputPath)?;
@@ -171,9 +175,13 @@ pub(crate) fn duration_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-fn package_generator(package: PackageSelection) -> Generator {
+fn package_generator(package: &PackageSelection, volume_num: u32) -> Generator {
     match package.output_format {
-        OutputFormat::Cbz => Generator::Cbz(CbzGenerator::new()),
+        OutputFormat::Cbz => Generator::Cbz(CbzGenerator::new().with_metadata(ComicMetadata {
+            series: Some(package.series.clone()).filter(|series| !series.is_empty()),
+            volume: (package.bundle == BundleMode::Auto).then_some(volume_num),
+            direction: package.direction,
+        })),
         OutputFormat::Epub => {
             Generator::Epub(EpubGenerator::new().with_direction(package.direction))
         }

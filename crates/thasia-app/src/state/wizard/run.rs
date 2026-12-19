@@ -30,6 +30,8 @@ pub(crate) struct ConversionRunState {
     pub(crate) cancel_error: Option<String>,
     pub(crate) open_error: Option<String>,
     pub(crate) cancelling: bool,
+    /// The "stop converting?" dialog is open.
+    pub(crate) confirm_cancel: bool,
     pub(crate) elapsed_secs: f64,
     pub(crate) summary: Option<ConversionSummary>,
 }
@@ -43,6 +45,7 @@ impl Default for ConversionRunState {
             cancel_error: None,
             open_error: None,
             cancelling: false,
+            confirm_cancel: false,
             elapsed_secs: 0.0,
             summary: None,
         }
@@ -105,8 +108,25 @@ impl ConversionRunState {
         };
         self.summary = Some(summary);
         self.cancelling = false;
+        self.confirm_cancel = false;
     }
 
+    /// The volume being converted right now, which a cancel would discard.
+    pub(crate) fn in_progress_volume(&self) -> Option<&VolumeProgress> {
+        self.volumes.iter().find(|v| v.result.is_none())
+    }
+
+    pub(crate) fn skipped_count(&self) -> u32 {
+        self.summary.as_ref().map_or_else(
+            || {
+                self.volumes
+                    .iter()
+                    .filter(|v| v.result == Some(VolumeStatus::Skipped))
+                    .count() as u32
+            },
+            |s| s.skipped,
+        )
+    }
     pub(crate) fn done_count(&self) -> u32 {
         self.summary.as_ref().map_or_else(
             || {

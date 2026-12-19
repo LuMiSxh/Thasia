@@ -365,3 +365,107 @@ fn repicking_the_source_keeps_a_hand_typed_output_name() {
     w.apply_source_path("/manga/src".into());
     assert_eq!(w.output_name, "My Series");
 }
+
+#[test]
+fn rar_and_7z_sources_are_blocked_with_an_explicit_message() {
+    let mut w = WizardState {
+        output_dir: "/out".into(),
+        ..Default::default()
+    };
+    for (path, message) in [
+        (
+            "/manga/Berserk.CBR",
+            "CBR/RAR isn't supported; extract it and choose the folder",
+        ),
+        (
+            "/manga/Berserk.rar",
+            "CBR/RAR isn't supported; extract it and choose the folder",
+        ),
+        (
+            "/manga/Berserk.7z",
+            "7z/CB7 isn't supported; extract it and choose the folder",
+        ),
+    ] {
+        w.source_path = path.into();
+        assert_eq!(
+            w.blockers(WizardStepId::Source),
+            vec![Blocker::new(BlockedField::Source, message)],
+            "{path}"
+        );
+    }
+
+    w.source_path = "/manga/Berserk.cbz".into();
+    assert!(w.blockers(WizardStepId::Source).is_empty());
+}
+
+#[test]
+fn start_over_keeps_the_last_output_folder_but_a_launch_prefers_the_default() {
+    let with_default = UserSettings {
+        default_output_dir: "/library".into(),
+        ..UserSettings::default()
+    };
+
+    let launched = WizardState::from_settings(&with_default, "/last");
+    assert_eq!(launched.output_dir, "/library");
+    let launched = WizardState::from_settings(&UserSettings::default(), "/last");
+    assert_eq!(launched.output_dir, "/last");
+
+    let mut w = WizardState::from_settings(&with_default, "");
+    w.reset(&with_default, "/last");
+    assert_eq!(w.output_dir, "/last");
+    w.reset(&with_default, "");
+    assert_eq!(w.output_dir, "/library");
+}
+
+#[test]
+fn clearing_the_default_folder_keeps_the_folder_already_chosen() {
+    let mut w = WizardState {
+        output_dir: "/chosen".into(),
+        ..Default::default()
+    };
+    w.apply_settings(&UserSettings::default());
+    assert_eq!(w.output_dir, "/chosen");
+    w.apply_settings(&UserSettings {
+        default_output_dir: "/library".into(),
+        ..UserSettings::default()
+    });
+    assert_eq!(w.output_dir, "/library");
+}
+
+#[test]
+fn skip_existing_follows_settings_into_the_convert_options() {
+    let off = UserSettings {
+        skip_existing: false,
+        ..UserSettings::default()
+    };
+    assert!(WizardState::default().build_convert_options().skip_existing);
+    assert!(
+        !WizardState::from_settings(&off, "")
+            .build_convert_options()
+            .skip_existing
+    );
+}
+
+#[test]
+fn a_cancel_would_discard_the_first_volume_without_a_result() {
+    let mut run = ConversionRunState::default();
+    for (volume_num, name) in [(1, "Series - 1"), (2, "Series - 2")] {
+        run.on_volume_started(VolumeStartEvent {
+            volume_num,
+            volume_name: name.into(),
+            total_volumes: 2,
+        });
+    }
+    run.on_volume_completed(VolumeCompleteEvent {
+        volume_num: 1,
+        status: VolumeStatus::Skipped,
+        error: None,
+        output_path: None,
+    });
+
+    assert_eq!(
+        run.in_progress_volume().map(|v| v.name.as_str()),
+        Some("Series - 2")
+    );
+    assert_eq!(run.skipped_count(), 1);
+}

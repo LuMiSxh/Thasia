@@ -150,7 +150,7 @@ export type ConvertOptions = {
 	hide_single_volume: boolean,
 };
 
-// EPUB reading direction.
+// Reading direction, written into EPUB and CBZ metadata.
 export type Direction = 
 // Left-to-right (Western comics, manhwa).
 "Ltr" | 

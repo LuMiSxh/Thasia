@@ -4,13 +4,26 @@ mod error;
 mod raw;
 mod transaction;
 
-pub use cbz::CbzGenerator;
+pub use cbz::{CbzGenerator, ComicMetadata};
 pub use epub::EpubGenerator;
 pub use error::{PackagerError, Result};
 pub use raw::RawGenerator;
 
 use std::path::{Path, PathBuf};
-use thasia_core::models::ProcessedImage;
+use thasia_core::{
+    models::{OutputFormat, ProcessedImage},
+    sanitize_filename_component,
+};
+
+/// Where a volume called `volume_name` is written inside `output_dir`.
+pub fn output_path(format: OutputFormat, output_dir: &Path, volume_name: &str) -> Result<PathBuf> {
+    let name = sanitize_filename_component(volume_name)?;
+    Ok(match format {
+        OutputFormat::Cbz => output_dir.join(format!("{name}.cbz")),
+        OutputFormat::Epub => output_dir.join(format!("{name}.epub")),
+        OutputFormat::Raw => output_dir.join(name),
+    })
+}
 
 #[cfg(test)]
 mod tests;

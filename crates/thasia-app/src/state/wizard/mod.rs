@@ -151,6 +151,12 @@ pub(crate) struct WizardState {
     pub(crate) page_edits: Vec<WizardVolumeEdit>,
     pub(crate) active_volume_idx: usize,
 
+    // Step 5 — Review
+    /// Leave volumes whose output file already exists untouched.
+    pub(crate) skip_existing: bool,
+    /// Display names of the volumes whose output already exists at the destination.
+    pub(crate) existing_outputs: Vec<String>,
+
     // Step 6 — Convert
     pub(crate) run: ConversionRunState,
 
@@ -162,15 +168,23 @@ pub(crate) struct WizardState {
 
 impl Default for WizardState {
     fn default() -> Self {
-        Self::from_settings(&UserSettings::default())
+        Self::from_settings(&UserSettings::default(), "")
     }
 }
 
 impl WizardState {
-    pub(crate) fn from_settings(settings: &UserSettings) -> Self {
+    /// A fresh wizard. The settings' default output folder wins when set, so a
+    /// launch starts where the user asked it to; otherwise the folder of the
+    /// last conversion is offered.
+    pub(crate) fn from_settings(settings: &UserSettings, last_output_dir: &str) -> Self {
+        let output_dir = if settings.default_output_dir.is_empty() {
+            last_output_dir
+        } else {
+            &settings.default_output_dir
+        };
         Self {
             source_path: String::new(),
-            output_dir: settings.default_output_dir.clone(),
+            output_dir: output_dir.to_string(),
             output_name: "output".into(),
             output_name_pinned: false,
             create_directory: settings.create_directory,
@@ -194,6 +208,8 @@ impl WizardState {
             volume_separator: settings.volume_separator.clone(),
             hide_single_volume: settings.hide_single_volume,
             advanced_open: false,
+            skip_existing: settings.skip_existing,
+            existing_outputs: Vec::new(),
             volume_sizes: Vec::new(),
             editing_volume: None,
             scan_result: None,
@@ -206,8 +222,13 @@ impl WizardState {
         }
     }
 
+    /// Take saved settings into a running wizard. An empty default output folder
+    /// keeps the folder already chosen.
     pub(crate) fn apply_settings(&mut self, settings: &UserSettings) {
-        self.output_dir = settings.default_output_dir.clone();
+        if !settings.default_output_dir.is_empty() {
+            self.output_dir = settings.default_output_dir.clone();
+        }
+        self.skip_existing = settings.skip_existing;
         self.create_directory = settings.create_directory;
         self.image_format = settings.image_format;
         self.quality_profile = settings.quality_profile;
@@ -228,8 +249,13 @@ impl WizardState {
         self.hide_single_volume = settings.hide_single_volume;
     }
 
-    pub(crate) fn reset(&mut self, settings: &UserSettings) {
-        *self = Self::from_settings(settings);
+    /// Start over with the saved settings. The folder of the last conversion
+    /// wins over the settings' default so a series of runs keeps its destination.
+    pub(crate) fn reset(&mut self, settings: &UserSettings, last_output_dir: &str) {
+        *self = Self::from_settings(settings, last_output_dir);
+        if !last_output_dir.is_empty() {
+            self.output_dir = last_output_dir.to_string();
+        }
     }
 
     pub(crate) fn build_convert_options(&self) -> ConvertOptions {
@@ -254,6 +280,7 @@ impl WizardState {
             bundle: self.bundle,
             volume_separator: self.volume_separator.clone(),
             hide_single_volume: self.hide_single_volume,
+            skip_existing: self.skip_existing,
         }
     }
 
@@ -289,6 +316,16 @@ pub(crate) fn blocker_summary(blockers: &[Blocker]) -> Option<String> {
     } else {
         format!("{} (+{} more)", first.message, rest.len())
     })
+}
+
+/// Why `path` cannot be used as a source when it is an archive format Thasia cannot read.
+pub(crate) fn unsupported_archive_message(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
+        "rar" | "cbr" => Some("CBR/RAR isn't supported; extract it and choose the folder"),
+        "7z" | "cb7" => Some("7z/CB7 isn't supported; extract it and choose the folder"),
+        _ => None,
+    }
 }
 
 pub(crate) fn infer_output_name(path: &str) -> String {

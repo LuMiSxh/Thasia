@@ -74,6 +74,16 @@ impl AppServices {
         Ok(crate::conversion::run_conversion(options, edits, &self.conv, &sink).await?)
     }
 
+    /// Display names of the volumes in `edits` whose output already exists at the destination.
+    pub async fn existing_outputs(
+        &self,
+        options: ConvertOptions,
+        edits: Vec<VolumeEdit>,
+    ) -> AppResult<Vec<String>> {
+        let volumes: Vec<u32> = edits.iter().map(|edit| edit.volume_num).collect();
+        Ok(crate::conversion::existing_outputs(&options, &volumes).await?)
+    }
+
     /// Download selected chapters, streaming progress to `events`.
     pub async fn download_series(
         &self,

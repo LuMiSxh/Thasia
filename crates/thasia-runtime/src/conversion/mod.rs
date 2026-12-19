@@ -14,7 +14,7 @@ use crate::error::ErrorSeverity;
 
 pub(crate) use events::ConversionEvents;
 pub(crate) use page_edits::resolve_edit_pages;
-pub(crate) use runner::run_conversion;
+pub(crate) use runner::{existing_outputs, run_conversion};
 pub(crate) use volume::{ConversionStats, PackageSelection, convert_volume, duration_ms};
 
 pub(crate) type ConvertResult<T> = Result<T, ConvertError>;

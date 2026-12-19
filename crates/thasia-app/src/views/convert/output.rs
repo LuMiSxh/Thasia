@@ -69,7 +69,7 @@ impl AppRoot {
                         }),
                     ),
             )
-            .when(wizard.container == OutputFormat::Epub, |section| {
+            .when(wizard.container != OutputFormat::Raw, |section| {
                 section.child(
                     ui::FieldRow::vertical("Reading direction")
                         .hint(direction_hint)

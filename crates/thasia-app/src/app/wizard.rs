@@ -11,7 +11,7 @@ use std::time::Duration;
 use thasia_core::BundleMode;
 use thasia_core::models::{ImageFormat, OutputFormat};
 use thasia_runtime::events::ConversionEvent;
-use thasia_runtime::state::VolumeMeta;
+use thasia_runtime::state::{ConvertOptions, VolumeMeta};
 use tokio::sync::{mpsc, oneshot};
 
 impl AppRoot {
@@ -67,7 +67,7 @@ impl AppRoot {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select ZIP or CBZ file".into()),
+            prompt: Some("Select ZIP or CBZ file (CBR/RAR is not supported)".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -113,6 +113,7 @@ impl AppRoot {
     ) {
         if self.wizard.jump_to(step) {
             self.page_editor_hide_preview(cx);
+            self.refresh_existing_outputs_on_review(window, cx);
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -143,10 +144,41 @@ impl AppRoot {
         }
         if step == WizardStepId::Review {
             self.prefs.sidebar_collapsed = true;
+            self.prefs.last_output_dir = self.wizard.output_dir.clone();
             self.persist();
-            self.wizard_start_conversion(cx);
+            self.wizard_start_conversion(window, cx);
         }
+        self.refresh_existing_outputs_on_review(window, cx);
         window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Ask the backend which volumes already have an output at the destination,
+    /// so the Review step can warn before they are replaced or skipped.
+    fn refresh_existing_outputs_on_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wizard.current_step != WizardStepId::Review {
+            return;
+        }
+        let options = self.wizard.build_convert_options();
+        let edits = self.wizard.build_volume_edits();
+        let services = self.services.clone();
+        self.spawn_backend_in(
+            async move { services.existing_outputs(options, edits).await },
+            window,
+            cx,
+            |this, result, _, _| {
+                this.wizard.existing_outputs = settle(result).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not check for existing outputs");
+                    Vec::new()
+                });
+            },
+        );
+    }
+
+    pub(crate) fn set_skip_existing(&mut self, skip: bool, cx: &mut Context<Self>) {
+        self.wizard.skip_existing = skip;
+        self.prefs.user.skip_existing = skip;
+        self.persist();
         cx.notify();
     }
 
@@ -357,8 +389,32 @@ impl AppRoot {
     }
 
     // Conversion execution
-    pub(crate) fn wizard_start_conversion(&mut self, cx: &mut Context<Self>) {
-        tracing::info!("conversion requested from the wizard");
+    pub(crate) fn wizard_start_conversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = self.wizard.build_convert_options();
+        self.run_conversion(options, window, cx);
+    }
+
+    /// Run the conversion again for the volumes that did not finish. Volumes
+    /// that did already have their output, which skipping existing outputs
+    /// leaves alone.
+    pub(crate) fn wizard_retry_conversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = ConvertOptions {
+            skip_existing: true,
+            ..self.wizard.build_convert_options()
+        };
+        self.run_conversion(options, window, cx);
+    }
+
+    fn run_conversion(
+        &mut self,
+        options: ConvertOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::info!(
+            skip_existing = options.skip_existing,
+            "conversion requested from the wizard"
+        );
         self.wizard.run = ConversionRunState {
             phase: ConversionPhase::Converting,
             ..ConversionRunState::default()
@@ -366,16 +422,15 @@ impl AppRoot {
         self.wizard.converting = true;
         cx.notify();
 
-        let options = self.wizard.build_convert_options();
         let edits = self.wizard.build_volume_edits();
         let services = self.services.clone();
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ConversionEvent>();
         let done =
             self.run_on_backend(async move { services.convert(options, edits, event_tx).await });
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = event_rx.recv().await {
-                let ok = this.update(cx, |this, cx| {
+                let ok = this.update_in(cx, |this, _, cx| {
                     match event {
                         ConversionEvent::VolumeStarted(ev) => this.wizard.run.on_volume_started(ev),
                         ConversionEvent::ImageProgress(ev) => this.wizard.run.on_image_progress(ev),
@@ -390,7 +445,10 @@ impl AppRoot {
                 }
             }
             let result = settle(done.await);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                if std::mem::take(&mut this.wizard.run.confirm_cancel) {
+                    this.cancel_dialog.restore(window, cx);
+                }
                 this.wizard.converting = false;
                 match result {
                     Ok(summary) => this.wizard.run.apply_summary(summary),
@@ -405,7 +463,30 @@ impl AppRoot {
         .detach();
     }
 
-    pub(crate) fn wizard_cancel_conversion(&mut self, cx: &mut Context<Self>) {
+    /// Open the confirmation before a running conversion is stopped.
+    /// Returns whether the dialog opened.
+    pub(crate) fn wizard_ask_cancel_conversion(&mut self, cx: &mut Context<Self>) -> bool {
+        let run = &mut self.wizard.run;
+        if run.phase != ConversionPhase::Converting || run.cancelling || run.confirm_cancel {
+            return false;
+        }
+        run.confirm_cancel = true;
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn wizard_dismiss_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wizard.run.confirm_cancel = false;
+        self.cancel_dialog.restore(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn wizard_confirm_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wizard_dismiss_cancel(window, cx);
+        self.wizard_cancel_conversion(cx);
+    }
+
+    fn wizard_cancel_conversion(&mut self, cx: &mut Context<Self>) {
         if self.wizard.run.cancelling {
             return;
         }
@@ -436,12 +517,14 @@ impl AppRoot {
     pub(crate) fn wizard_back_from_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wizard.converting = false;
         self.wizard.current_step = WizardStepId::Review;
+        self.refresh_existing_outputs_on_review(window, cx);
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
     pub(crate) fn wizard_start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.wizard.reset(&self.prefs.user);
+        self.wizard
+            .reset(&self.prefs.user, &self.prefs.last_output_dir);
         self.wizard_scroll = Default::default();
         self.thumbnails.clear();
         self.page_editor_hide_preview(cx);
@@ -458,7 +541,8 @@ impl AppRoot {
     ) {
         self.discovery_handoff_loading = true;
         self.discovery_handoff_error = None;
-        self.wizard.reset(&self.prefs.user);
+        self.wizard
+            .reset(&self.prefs.user, &self.prefs.last_output_dir);
         self.wizard.source_path = "Downloaded from Discover".into();
         self.wizard.container = OutputFormat::Cbz;
         if !series_title.trim().is_empty() {

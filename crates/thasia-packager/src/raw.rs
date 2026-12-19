@@ -2,7 +2,7 @@
 
 use crate::{PackagerError, Result, transaction};
 use std::path::{Path, PathBuf};
-use thasia_core::{models::ProcessedImage, sanitize_filename_component};
+use thasia_core::models::{OutputFormat, ProcessedImage};
 
 #[derive(Default)]
 pub struct RawGenerator {
@@ -16,9 +16,8 @@ impl RawGenerator {
     }
 
     pub async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
-        let safe_volume_name = sanitize_filename_component(volume_name)?;
         tokio::fs::create_dir_all(output_dir).await?;
-        self.output_path = output_dir.join(safe_volume_name);
+        self.output_path = crate::output_path(OutputFormat::Raw, output_dir, volume_name)?;
         self.staging_dir = Some(transaction::staging_dir(output_dir).await?);
         Ok(())
     }

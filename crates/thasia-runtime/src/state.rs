@@ -275,6 +275,9 @@ pub struct ConvertOptions {
     pub bundle: BundleMode,
     pub volume_separator: String,
     pub hide_single_volume: bool,
+    /// Leave volumes whose output already exists untouched.
+    #[serde(default)]
+    pub skip_existing: bool,
 }
 
 impl ConvertOptions {

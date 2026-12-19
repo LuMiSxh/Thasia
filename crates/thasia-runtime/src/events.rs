@@ -46,6 +46,8 @@ pub enum VolumeStatus {
     Completed,
     Failed,
     Cancelled,
+    /// The output already existed and was left untouched.
+    Skipped,
 }
 
 /// Events emitted by `AppServices::convert`.
@@ -76,6 +78,8 @@ pub struct ConversionSummary {
     pub status: ConversionStatus,
     pub successful: u32,
     pub failed: u32,
+    /// Volumes left untouched because their output already existed.
+    pub skipped: u32,
     pub duration_secs: f64,
     pub total_pages: u32,
     pub input_bytes: u64,
