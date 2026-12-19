@@ -9,6 +9,10 @@
 /build
 .svelte-kit
 
+# Python related
+.venv
+__pycache__
+
 # Claude related
 .claude
 .superpowers
