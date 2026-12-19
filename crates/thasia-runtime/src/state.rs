@@ -119,6 +119,11 @@ impl DiscoveryState {
     }
 
     pub(crate) fn announce(&self, state: RuntimeState) {
+        if matches!(state, RuntimeState::Error { .. }) {
+            tracing::warn!(?state, "Suwayomi state changed");
+        } else {
+            tracing::info!(?state, "Suwayomi state changed");
+        }
         let _ = self.runtime_tx.send(state);
     }
 

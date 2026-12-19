@@ -165,7 +165,11 @@ async fn start_pipeline_inner<S: Source + 'static>(
                         let _ = slot_tx.send(());
                         return;
                     }
+                    let source_index = raw.source_index;
                     let result = encode::encode_images(raw, opts);
+                    if let Ok(batch) = &result {
+                        tracing::trace!(source_index, images = batch.images.len(), "page encoded");
+                    }
                     let _ = slot_tx.send(());
                     let _ = result_tx.blocking_send(result);
                 });

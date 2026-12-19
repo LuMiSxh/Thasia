@@ -7,6 +7,7 @@ use std::sync::RwLock;
 use thasia_parser::{Resolver, RuleConfig};
 use thasia_source::{LocalSource, Source};
 
+#[tracing::instrument(skip(state), fields(source = %source_path.display()), err(level = tracing::Level::WARN))]
 pub(crate) async fn scan_source(
     state: &RwLock<ConvState>,
     source_path: PathBuf,
@@ -19,6 +20,11 @@ pub(crate) async fn scan_source(
     };
 
     let (result, scan_result_for_state) = scan_local_source(&source).await?;
+    tracing::info!(
+        groups = result.len(),
+        pages = result.iter().map(|group| group.pages.len()).sum::<usize>(),
+        "source scanned"
+    );
 
     // Store scan result + keep source alive (holds TempDir for ZIP extractions)
     {
@@ -30,6 +36,7 @@ pub(crate) async fn scan_source(
     Ok(result)
 }
 
+#[tracing::instrument(skip_all, err(level = tracing::Level::WARN))]
 pub(crate) async fn scan_current_source(state: &RwLock<ConvState>) -> AppResult<Vec<VolumeMeta>> {
     let source = {
         let state = state.read()?;
@@ -39,6 +46,7 @@ pub(crate) async fn scan_current_source(state: &RwLock<ConvState>) -> AppResult<
     };
 
     let (result, scan_result_for_state) = scan_local_source(source.as_ref()).await?;
+    tracing::info!(groups = result.len(), "current source rescanned");
 
     {
         let mut state = state.write()?;
@@ -60,7 +68,13 @@ async fn scan_local_source(source: &LocalSource) -> AppResult<(Vec<VolumeMeta>, 
     while let Some(img) = rx.recv().await {
         discovered.push(img);
     }
+    let discovered_count = discovered.len();
     let parsed_images = resolver.resolve_batch(discovered);
+    tracing::debug!(
+        discovered = discovered_count,
+        parsed = parsed_images.len(),
+        "images resolved"
+    );
 
     // Group by (volume, chapter) to preserve per-chapter granularity.
     // OrderedFloat gives a real total order over f32 (NaN sorts after everything).

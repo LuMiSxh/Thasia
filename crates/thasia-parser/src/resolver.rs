@@ -79,11 +79,20 @@ impl Resolver {
         }
 
         // Step 3: per-directory natord-fallback.
-        for (_, indices) in by_parent {
-            let has_unparseable = indices.iter().any(|&i| partials[i].1.page.is_none());
-            if !has_unparseable {
+        for (parent, indices) in by_parent {
+            let unparseable = indices
+                .iter()
+                .filter(|&&i| partials[i].1.page.is_none())
+                .count();
+            if unparseable == 0 {
                 continue;
             }
+            tracing::debug!(
+                directory = %parent,
+                unparseable,
+                files = indices.len(),
+                "unparseable page names; ordering the directory naturally"
+            );
             // Sort by natord of the filename; assign positions in that order.
             let mut sorted = indices.clone();
             sorted.sort_by(|&a, &b| {

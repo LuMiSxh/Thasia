@@ -74,6 +74,7 @@ impl ConversionStats {
     }
 }
 
+#[tracing::instrument(name = "volume", skip_all, fields(volume = plan.volume_num))]
 pub(crate) async fn convert_volume(
     plan: VolumePlan,
     out_root: &Path,
@@ -88,6 +89,7 @@ pub(crate) async fn convert_volume(
     let total = plan.pages.len() as u32;
     let display_name = plan.display_name;
     let mut stats = ConversionStats::default();
+    tracing::info!(name = %display_name, pages = total, "volume started");
 
     let (tx_parsed, rx_parsed) = tokio::sync::mpsc::channel(256);
     let mut pages = plan.pages;
@@ -145,6 +147,16 @@ pub(crate) async fn convert_volume(
     }
 
     pkg.finalize().await?;
+    tracing::info!(
+        pages = stats.pages,
+        passthrough_pages = stats.passthrough_pages,
+        encoded_pages = stats.encoded_pages,
+        input_bytes = stats.input_bytes,
+        output_bytes = stats.output_bytes,
+        elapsed_ms = duration_ms(started.elapsed()),
+        output = %output_path.display(),
+        "volume finished"
+    );
     Ok(VolumeConversionResult {
         stats,
         output: ConversionOutput {

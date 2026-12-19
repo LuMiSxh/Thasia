@@ -9171,6 +9171,7 @@ dependencies = [
  "regex",
  "serde",
  "thasia-core",
+ "tracing",
 ]
 
 [[package]]

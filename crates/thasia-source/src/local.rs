@@ -44,7 +44,9 @@ impl LocalSource {
     }
 
     /// Extracts a ZIP or CBZ archive to a temp dir and returns a LocalSource over it.
+    #[tracing::instrument(skip_all, fields(archive = %path.display()))]
     pub async fn from_archive(path: PathBuf) -> Result<Self> {
+        let started = std::time::Instant::now();
         let temp = tempfile::TempDir::new()?;
         let temp_path = temp.path().to_path_buf();
 
@@ -52,6 +54,10 @@ impl LocalSource {
             extract_archive_images_preserve_paths(&path, &temp_path)
         })
         .await??;
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "archive extracted"
+        );
 
         Ok(Self::from_temp_dir(temp))
     }

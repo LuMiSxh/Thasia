@@ -25,6 +25,7 @@ impl DiscoveryState {
         self.settings.read().await.clone()
     }
 
+    #[tracing::instrument(skip_all, err(level = tracing::Level::WARN))]
     pub async fn set_settings(&self, mut settings: DiscoverySettings) -> AppResult<()> {
         settings.extension_stores = validate_extension_stores(settings.extension_stores)?;
         settings.download_dir = settings
@@ -41,6 +42,12 @@ impl DiscoveryState {
             *current = settings.clone();
         }
         self.persist_settings(&settings).await?;
+        tracing::debug!(
+            enabled = settings.enabled,
+            auto_start = settings.auto_start,
+            extension_stores = settings.extension_stores.len(),
+            "discovery settings saved"
+        );
         Ok(())
     }
 
@@ -60,12 +67,14 @@ impl DiscoveryState {
         Ok(self.installer.installed_info().await?)
     }
 
+    #[tracing::instrument(skip(self, progress), err(level = tracing::Level::WARN))]
     pub async fn install(
         &self,
         version: Option<&str>,
         progress: mpsc::UnboundedSender<InstallProgress>,
     ) -> AppResult<()> {
         let _guard = self.install_lock.lock().await;
+        tracing::info!("installing Suwayomi");
         let (tx, mut rx) = mpsc::channel(64);
         let forward = tokio::spawn(async move {
             while let Some(update) = rx.recv().await {
@@ -80,6 +89,7 @@ impl DiscoveryState {
         let _ = forward.await;
         result?;
         let settings = self.refresh_installed_version().await?;
+        tracing::info!(version = ?settings.installed_version, "Suwayomi installed");
         self.announce(RuntimeState::NotRunning);
         if settings.enabled && settings.auto_start {
             self.prepare_suwayomi_config().await?;
@@ -91,7 +101,9 @@ impl DiscoveryState {
         Ok(())
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn uninstall(&self) -> AppResult<()> {
+        tracing::info!("uninstalling Suwayomi");
         self.stop_monitor().await;
         let _ = self.manager.stop().await;
         *self.client.write().await = None;
@@ -101,6 +113,7 @@ impl DiscoveryState {
         Ok(())
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn check_update(&self) -> AppResult<UpdateInfo> {
         let latest = self.installer.latest_release().await?;
         let current = self.installer.installed_version().await;
@@ -118,6 +131,7 @@ impl DiscoveryState {
         })
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn start(&self) -> AppResult<u16> {
         self.announce(RuntimeState::Starting);
         if let Err(error) = self.prepare_suwayomi_config().await {
@@ -141,7 +155,9 @@ impl DiscoveryState {
         }
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn stop(&self) -> AppResult<()> {
+        tracing::info!("stopping Suwayomi");
         self.stop_monitor().await;
         self.manager.stop().await?;
         *self.client.write().await = None;
@@ -150,6 +166,7 @@ impl DiscoveryState {
         Ok(())
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn restart(&self) -> AppResult<u16> {
         self.announce(RuntimeState::Starting);
         self.stop_monitor().await;
@@ -174,7 +191,9 @@ impl DiscoveryState {
         }
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn reset_data(&self) -> AppResult<()> {
+        tracing::info!("resetting Suwayomi data");
         self.installer.reset_data().await?;
         Ok(())
     }
@@ -184,24 +203,31 @@ impl DiscoveryState {
         self.installer.data_dir()
     }
 
+    #[tracing::instrument(level = "debug", skip(self), err(level = tracing::Level::WARN))]
     pub async fn list_installed_sources(&self) -> AppResult<Vec<SourceInfo>> {
         Ok(client(self).await?.list_sources().await?)
     }
 
+    #[tracing::instrument(level = "debug", skip(self), err(level = tracing::Level::WARN))]
     pub async fn list_available_extensions(&self) -> AppResult<Vec<ExtensionInfo>> {
         Ok(client(self).await?.list_extensions().await?)
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn install_extension(&self, pkg: &str) -> AppResult<()> {
+        tracing::info!("installing extension");
         client(self).await?.install_extension(pkg).await?;
         Ok(())
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn uninstall_extension(&self, pkg: &str) -> AppResult<()> {
+        tracing::info!("uninstalling extension");
         client(self).await?.uninstall_extension(pkg).await?;
         Ok(())
     }
 
+    #[tracing::instrument(level = "debug", skip(self), err(level = tracing::Level::WARN))]
     pub async fn search_source(
         &self,
         source_id: &str,
@@ -211,13 +237,21 @@ impl DiscoveryState {
         Ok(client(self).await?.search(source_id, query, page).await?)
     }
 
+    #[tracing::instrument(level = "debug", skip(self), err(level = tracing::Level::WARN))]
     pub async fn list_chapters(&self, manga_id: i64) -> AppResult<Vec<ChapterMeta>> {
         Ok(client(self).await?.chapters(manga_id).await?)
     }
 
     /// Refresh the installed version and auto-start Suwayomi when configured to.
+    #[tracing::instrument(skip(self), err(level = tracing::Level::WARN))]
     pub async fn startup(&self) -> AppResult<()> {
         let settings = self.refresh_installed_version().await?;
+        tracing::info!(
+            installed_version = ?settings.installed_version,
+            enabled = settings.enabled,
+            auto_start = settings.auto_start,
+            "discovery startup"
+        );
         if settings.installed_version.is_none() {
             self.announce(RuntimeState::NotInstalled);
         }
@@ -248,6 +282,7 @@ impl DiscoveryState {
 
     /// Stop the health monitor and Suwayomi process before exit.
     pub async fn shutdown(&self) {
+        tracing::info!("shutting down Suwayomi");
         self.stop_monitor().await;
         let _ = tokio::time::timeout(Duration::from_secs(3), self.manager.stop()).await;
     }
@@ -268,6 +303,7 @@ impl DiscoveryState {
                     }
                     RuntimeState::Error { message } if is_recoverable_exit(&message) => {
                         if restarts >= 3 {
+                            tracing::error!(%message, "Suwayomi keeps crashing; giving up on automatic restarts");
                             *client.write().await = None;
                             let _ = runtime_tx.send(RuntimeState::Error {
                                 message: format!(
@@ -278,6 +314,7 @@ impl DiscoveryState {
                         }
 
                         restarts += 1;
+                        tracing::warn!(%message, attempt = restarts, "Suwayomi exited unexpectedly; restarting");
                         *client.write().await = None;
                         let _ = runtime_tx.send(RuntimeState::Starting);
 
@@ -288,6 +325,7 @@ impl DiscoveryState {
                                 let _ = runtime_tx.send(RuntimeState::Ready { port });
                             }
                             Err(err) => {
+                                tracing::error!(error = %err, attempt = restarts, "Suwayomi restart failed");
                                 *client.write().await = None;
                                 let _ = runtime_tx.send(RuntimeState::Error {
                                     message: err.to_string(),
@@ -297,6 +335,7 @@ impl DiscoveryState {
                     }
                     RuntimeState::NotRunning | RuntimeState::NotInstalled => break,
                     RuntimeState::Error { message } => {
+                        tracing::error!(%message, "Suwayomi stopped with an error");
                         *client.write().await = None;
                         let _ = runtime_tx.send(RuntimeState::Error { message });
                         break;
@@ -349,6 +388,7 @@ fn validate_extension_stores(stores: Vec<String>) -> AppResult<Vec<String>> {
     Ok(normalized)
 }
 
+#[tracing::instrument(skip_all, fields(manga_id = manga_id, chapters = chapters.len(), convert_after = convert_after), err(level = tracing::Level::WARN))]
 pub(crate) async fn download_series(
     discovery: &DiscoveryState,
     conv: &RwLock<ConvState>,
@@ -373,6 +413,8 @@ pub(crate) async fn download_series(
     let client = client(discovery).await?;
     let manga = client.manga(manga_id).await?;
     let total = chapters.len() as u32;
+    tracing::info!(title = %manga.title, chapters = total, "download started");
+    let started = std::time::Instant::now();
     let _ = events.send(DownloadEvent::Start(DownloadStartEvent {
         series_title: manga.title.clone(),
         total_chapters: total,
@@ -407,6 +449,11 @@ pub(crate) async fn download_series(
     // This layout is already understood by the parser's HAKUNEKO_RE rule, so
     // the existing scan→parse→encode pipeline works without modification.
     download_chapter_pages(client.clone(), &chapters, cancel, &events, &manga_dir).await?;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        dir = %manga_dir.display(),
+        "download finished"
+    );
 
     let output_dir = if convert_after {
         // Hand the directory to the convert pipeline via conv state. The UI
@@ -528,6 +575,7 @@ async fn download_chapter_pages(
 
                 let (_index, chapter_id) = result??;
                 completed += 1;
+                tracing::debug!(chapter_id, completed, total, "chapter downloaded");
                 let _ = events.send(DownloadEvent::Chapter(ChapterDownloadEvent {
                     current_chapter: chapter_id.to_string(),
                     current: completed,

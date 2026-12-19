@@ -51,6 +51,7 @@ impl AppServices {
     }
 
     pub fn cancel_conversion(&self) -> AppResult<()> {
+        tracing::info!("conversion cancel requested");
         let state = self.conv.read()?;
         state
             .cancel

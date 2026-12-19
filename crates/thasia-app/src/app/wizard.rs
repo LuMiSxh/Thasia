@@ -358,6 +358,7 @@ impl AppRoot {
 
     // Conversion execution
     pub(crate) fn wizard_start_conversion(&mut self, cx: &mut Context<Self>) {
+        tracing::info!("conversion requested from the wizard");
         self.wizard.run = ConversionRunState {
             phase: ConversionPhase::Converting,
             ..ConversionRunState::default()
@@ -411,6 +412,7 @@ impl AppRoot {
         self.wizard.run.cancelling = true;
         self.wizard.run.cancel_error = None;
         if let Err(err) = self.services.cancel_conversion() {
+            tracing::warn!(error = %err, "could not request conversion cancel");
             self.wizard.run.cancel_error = Some(err.to_string());
             self.wizard.run.cancelling = false;
         }

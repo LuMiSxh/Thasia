@@ -105,6 +105,7 @@ impl UserSettings {
         match serde_json::from_str::<Self>(&raw) {
             Ok(mut settings) => {
                 settings.sanitize();
+                tracing::debug!(path = %path.display(), "user settings loaded");
                 settings
             }
             Err(error) => {
@@ -197,6 +198,7 @@ impl UiPreferences {
         match serde_json::from_str::<Self>(&raw) {
             Ok(mut prefs) => {
                 prefs.user.sanitize();
+                tracing::debug!(path = %path.display(), "UI preferences loaded");
                 prefs
             }
             Err(error) => {

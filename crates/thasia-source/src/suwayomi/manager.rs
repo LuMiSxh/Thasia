@@ -121,6 +121,8 @@ impl SuwayomiManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        tracing::info!(port, jar = %self.installer.jar_path().display(), "starting Suwayomi-Server");
+        let started = Instant::now();
         let mut child = cmd.spawn()?;
 
         // Pipe child stdout/stderr through Rust so we can rotate the captured
@@ -137,6 +139,11 @@ impl SuwayomiManager {
 
         match self.wait_ready(port).await {
             Ok(()) => {
+                tracing::info!(
+                    port,
+                    startup_ms = started.elapsed().as_millis() as u64,
+                    "Suwayomi-Server is ready"
+                );
                 self.set_state(RuntimeState::Ready { port }).await;
                 Ok(port)
             }
@@ -163,7 +170,10 @@ impl SuwayomiManager {
         let mut child = self.child.lock().await;
         if let Some(mut child) = child.take() {
             let graceful = timeout(Duration::from_secs(3), child.wait()).await;
-            if !matches!(graceful, Ok(Ok(_))) {
+            if matches!(graceful, Ok(Ok(_))) {
+                tracing::info!("Suwayomi-Server stopped gracefully");
+            } else {
+                tracing::warn!("Suwayomi-Server ignored the shutdown request; killing it");
                 let _ = child.kill().await;
                 let _ = child.wait().await;
             }
@@ -188,6 +198,7 @@ impl SuwayomiManager {
             if let Some(child_process) = child.as_mut() {
                 match child_process.try_wait() {
                     Ok(Some(status)) => {
+                        tracing::warn!(%status, "Suwayomi-Server exited unexpectedly");
                         *child = None;
                         let state = RuntimeState::Error {
                             message: format!("Suwayomi-Server exited unexpectedly ({status})"),

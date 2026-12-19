@@ -16,6 +16,7 @@ use thasia_core::prelude::{ParsedImage, VolumeNaming, apply_naming, sanitize_fil
 use thasia_processor::EncodeOptions;
 use thasia_source::LocalSource;
 
+#[tracing::instrument(skip_all, err(level = tracing::Level::WARN))]
 pub(crate) async fn run_conversion(
     options: ConvertOptions,
     edits: Vec<VolumeEdit>,
@@ -46,6 +47,13 @@ pub(crate) async fn run_conversion(
     let total_volumes = plans.len() as u32;
 
     let out_root = output_root(&options)?;
+    tracing::info!(
+        volumes = total_volumes,
+        image_format = ?options.image_format,
+        output_format = ?options.output_format,
+        output = %out_root.display(),
+        "conversion started"
+    );
     let output_root_created = create_output_dir(&out_root).await?;
 
     let encode_opts = encode_options(&options);
@@ -89,11 +97,12 @@ pub(crate) async fn run_conversion(
             }
             Err(ConvertError::Cancelled) => {
                 cancelled = true;
+                tracing::info!(volume = vol_num, "volume cancelled");
                 (VolumeStatus::Cancelled, None, None)
             }
             Err(error) => {
                 failed += 1;
-                tracing::error!("Volume {vol_num} failed: {error}");
+                tracing::error!(volume = vol_num, %error, "volume failed");
                 (VolumeStatus::Failed, Some(error.to_string()), None)
             }
         };
@@ -119,6 +128,17 @@ pub(crate) async fn run_conversion(
     } else {
         ConversionStatus::Completed
     };
+
+    tracing::info!(
+        ?status,
+        successful,
+        failed,
+        pages = conversion_stats.pages,
+        input_bytes = conversion_stats.input_bytes,
+        output_bytes = conversion_stats.output_bytes,
+        elapsed_ms = duration_ms(start.elapsed()),
+        "conversion finished"
+    );
 
     if outputs.is_empty()
         && output_root_created

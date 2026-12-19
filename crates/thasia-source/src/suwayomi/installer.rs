@@ -97,6 +97,7 @@ impl SuwayomiInstaller {
         launcher_present.then_some(version)
     }
 
+    #[tracing::instrument(skip(self, progress))]
     pub async fn install(
         &self,
         version: &str,
@@ -108,6 +109,11 @@ impl SuwayomiInstaller {
             self.release_for_version(version).await?
         };
 
+        tracing::info!(
+            release = %release.version,
+            asset = %release.asset_name,
+            "downloading Suwayomi-Server"
+        );
         tokio::fs::create_dir_all(&self.root).await?;
         let temp = transaction::staging_dir(&self.root, ".suwayomi-install-").await?;
         let archive_path = temp.path().join(&release.asset_name);
@@ -149,6 +155,7 @@ impl SuwayomiInstaller {
             "Suwayomi update",
         )
         .await?;
+        tracing::info!(version = %release.version, "Suwayomi-Server installed");
         let _ = progress
             .send(InstallProgress::Complete {
                 version: release.version,

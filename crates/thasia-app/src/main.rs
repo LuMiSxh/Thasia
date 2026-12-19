@@ -8,18 +8,29 @@ mod views;
 
 use std::sync::Arc;
 use thasia_runtime::AppServices;
-use thasia_runtime::paths::{app_data_dir, settings_path};
+use thasia_runtime::paths::{app_data_dir, log_dir, settings_path};
 use thasia_runtime::settings::UiPreferences;
 
 const SINGLE_INSTANCE_KEY: &str = "com.lumisxh.thasia";
 
 fn main() {
-    let _log_guard = tracing_setup::init();
-
-    let data_dir = app_data_dir().unwrap_or_else(|| {
+    let platform_data_dir = app_data_dir();
+    let data_dir = platform_data_dir
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let logs = log_dir(&data_dir);
+    let _log_guard = tracing_setup::init(&logs);
+    if platform_data_dir.is_none() {
         tracing::warn!("no platform data directory; using the working directory");
-        std::path::PathBuf::from(".")
-    });
+    }
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        log_dir = %logs.display(),
+        data_dir = %data_dir.display(),
+        "Thasia starting"
+    );
     if let Err(error) = std::fs::create_dir_all(&data_dir) {
         tracing::warn!(%error, path = %data_dir.display(), "could not create the data directory");
     }

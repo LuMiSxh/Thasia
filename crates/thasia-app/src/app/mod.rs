@@ -426,8 +426,11 @@ impl AppRoot {
     }
 
     pub(crate) fn persist(&self) {
-        if let Err(error) = self.prefs.save(&self.prefs_path) {
-            tracing::warn!(%error, path = %self.prefs_path.display(), "failed to save UI preferences");
+        match self.prefs.save(&self.prefs_path) {
+            Ok(()) => tracing::debug!(path = %self.prefs_path.display(), "UI preferences saved"),
+            Err(error) => {
+                tracing::warn!(%error, path = %self.prefs_path.display(), "failed to save UI preferences");
+            }
         }
     }
 
@@ -458,6 +461,7 @@ impl AppRoot {
             return;
         }
         if self.route != route {
+            tracing::debug!(from = ?self.route, to = ?route, "route changed");
             self.route = route;
             if route == Route::Discover {
                 if matches!(self.suwayomi, RuntimeState::Ready { .. }) {
@@ -911,6 +915,8 @@ impl Render for AppRoot {
         };
 
         v_flex()
+            .id("app-root")
+            .role(Role::Group)
             .size_full()
             .bg(palette.bg)
             .text_color(palette.text)

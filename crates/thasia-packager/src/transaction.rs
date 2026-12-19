@@ -35,6 +35,7 @@ pub(crate) async fn commit(staged: &Path, destination: &Path) -> Result<()> {
             });
     }
 
+    tracing::info!(path = %destination.display(), "replacing existing output");
     let parent = destination
         .parent()
         .ok_or_else(|| PackagerError::InvalidDestination(destination.to_path_buf()))?;

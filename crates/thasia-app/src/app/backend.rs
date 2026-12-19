@@ -21,7 +21,10 @@ pub(crate) fn settle<T, E: Display>(res: Result<Result<T, E>, BackendLost>) -> R
     match res {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(err)) => Err(err.to_string()),
-        Err(lost) => Err(lost.to_string()),
+        Err(lost) => {
+            tracing::error!(%lost, "backend task ended without a result");
+            Err(lost.to_string())
+        }
     }
 }
 

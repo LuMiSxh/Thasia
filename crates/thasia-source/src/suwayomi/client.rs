@@ -214,7 +214,9 @@ impl SuwayomiClient {
                     .map(chapter_meta)
                     .collect());
             }
-            Err(err) => warn!("fetchChapters mutation failed (using cached list): {err}"),
+            Err(error) => {
+                warn!(%error, manga_id, "fetchChapters mutation failed; using the cached list")
+            }
         }
 
         let query = r#"
@@ -242,6 +244,7 @@ impl SuwayomiClient {
             .collect())
     }
 
+    #[tracing::instrument(level = "debug", skip(self, destination))]
     pub async fn download_chapter_pages(&self, chapter_id: i64, destination: &Path) -> Result<()> {
         let mutation = r#"
             mutation FetchChapterPages($id: Int!) {
@@ -265,6 +268,7 @@ impl SuwayomiClient {
             )));
         }
 
+        tracing::debug!(pages = pages.len(), "chapter pages listed");
         let parent = destination.parent().ok_or_else(|| {
             SourceError::suwayomi("Chapter download destination has no parent directory")
         })?;
@@ -351,6 +355,12 @@ impl SuwayomiClient {
             )));
         }
         let path = destination.join(format!("{:03}.{extension}", index + 1));
+        tracing::trace!(
+            page = index + 1,
+            bytes = bytes.len(),
+            extension,
+            "page downloaded"
+        );
         tokio::fs::write(path, bytes).await?;
         Ok(())
     }

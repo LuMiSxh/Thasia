@@ -239,6 +239,7 @@ impl RenderOnce for Dialog {
         let confirm = self.on_confirm;
         div()
             .id(self.id)
+            .role(Role::Dialog)
             .key_context(DIALOG_CONTEXT)
             .track_focus(&self.focus.handle)
             .absolute()

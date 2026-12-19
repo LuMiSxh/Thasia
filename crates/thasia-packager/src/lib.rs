@@ -28,7 +28,9 @@ impl Generator {
             Self::Cbz(g) => g.init(output_dir, volume_name).await,
             Self::Epub(g) => g.init(output_dir, volume_name).await,
             Self::Raw(g) => g.init(output_dir, volume_name).await,
-        }
+        }?;
+        tracing::debug!(output = ?self.output_path(), "package opened");
+        Ok(())
     }
 
     pub async fn add_page(&mut self, image: ProcessedImage) -> Result<()> {
@@ -48,10 +50,13 @@ impl Generator {
     }
 
     pub async fn finalize(self) -> Result<()> {
+        let output = self.output_path();
         match self {
             Self::Cbz(g) => g.finalize().await,
             Self::Epub(g) => g.finalize().await,
             Self::Raw(g) => g.finalize().await,
-        }
+        }?;
+        tracing::debug!(?output, "package finalized");
+        Ok(())
     }
 }

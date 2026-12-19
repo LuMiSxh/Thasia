@@ -17,9 +17,9 @@ pub fn app_data_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| dir.join(APP_IDENTIFIER))
 }
 
-/// Rolling log directory, kept on the historical `com.thasia/logs` path.
-pub fn log_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|dir| dir.join("com.thasia").join("logs"))
+/// Rolling log directory inside the app data directory.
+pub fn log_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("logs")
 }
 
 /// Path of the persisted UI settings file inside the app data directory.
