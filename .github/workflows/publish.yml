@@ -11,6 +11,10 @@ on:
 permissions:
     contents: read
 
+concurrency:
+    group: ${{ github.workflow }}-${{ inputs.tag }}
+    cancel-in-progress: false
+
 env:
     CARGO_TERM_COLOR: always
     CARGO_INCREMENTAL: '0'
@@ -21,7 +25,7 @@ jobs:
         runs-on: ubuntu-22.04
         timeout-minutes: 60
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
 
             - name: Verify tag matches workspace version
               shell: bash
@@ -50,13 +54,15 @@ jobs:
                   version: 11.13.1
 
             - name: Set up Node
-              uses: actions/setup-node@v6
+              uses: actions/setup-node@v7
               with:
                   node-version: lts/*
                   cache: 'pnpm'
 
             - name: Set up uv
-              uses: astral-sh/setup-uv@v7
+              uses: astral-sh/setup-uv@v10.4.2
+              with:
+                  enable-cache: true
 
             - name: Install Rust stable
               uses: dtolnay/rust-toolchain@stable
@@ -83,7 +89,7 @@ jobs:
         permissions:
             contents: write
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
 
             - name: Create draft release with changelog notes
               shell: bash
@@ -111,7 +117,7 @@ jobs:
         runs-on: ${{ matrix.platform }}
         timeout-minutes: 90
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
 
             - name: Install system dependencies (Linux)
               if: runner.os == 'Linux'
@@ -134,7 +140,9 @@ jobs:
               shell: bash
 
             - name: Set up uv
-              uses: astral-sh/setup-uv@v7
+              uses: astral-sh/setup-uv@v10.4.2
+              with:
+                  enable-cache: true
 
             - name: Install Rust stable
               uses: dtolnay/rust-toolchain@stable
