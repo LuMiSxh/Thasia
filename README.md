@@ -60,8 +60,12 @@ Image conversion needs temporary disk space roughly equal to the imported materi
 4. Reorder, remove, or replace pages in the visual editor, then start the conversion.
 
 <p align="center">
-  <img src=".github/assets/App-Pipeline-Formats.png" width="49%" alt="Thasia format selection" />
-  <img src=".github/assets/App-Pipeline-Volume.png" width="49%" alt="Thasia volume editor" />
+  <img src=".github/assets/App-Pipeline-Formats.png" width="49%" alt="Thasia encoding options" />
+  <img src=".github/assets/App-Pipeline-Packaging.png" width="49%" alt="Thasia packaging and bundling options" />
+</p>
+
+<p align="center">
+  <img src=".github/assets/App-Pipeline-Volume.png" width="49%" alt="Thasia volume assignment" />
 </p>
 
 ## Development
