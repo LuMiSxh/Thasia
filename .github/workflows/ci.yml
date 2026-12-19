@@ -19,7 +19,7 @@ env:
 
 jobs:
     validate:
-        name: Lint, check and test (Linux)
+        name: Lint, check and test
         runs-on: ubuntu-22.04
         timeout-minutes: 60
         steps:
