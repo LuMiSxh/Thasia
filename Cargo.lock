@@ -9087,7 +9087,7 @@ dependencies = [
 
 [[package]]
 name = "thasia"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "dirs 5.0.1",
  "ordered-float",
@@ -9119,7 +9119,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-app"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "avif-decode",
@@ -9142,7 +9142,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "miette",
  "serde",
@@ -9152,7 +9152,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-packager"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async_zip",
  "epub-builder",
@@ -9165,7 +9165,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-parser"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "natord",
  "regex",
@@ -9176,7 +9176,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-processor"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "avif-decode",
  "backoff",
@@ -9194,7 +9194,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-runtime"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "dirs 5.0.1",
  "ordered-float",
@@ -9214,7 +9214,7 @@ dependencies = [
 
 [[package]]
 name = "thasia-source"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "futures-util",

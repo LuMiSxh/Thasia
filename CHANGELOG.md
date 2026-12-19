@@ -7,6 +7,34 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
+### Added
+
+- **Native desktop app** built with GPUI (`crates/thasia-app`), replacing the Tauri + Svelte interface. It has the convert wizard, Discover and settings, with light and dark palettes derived from the app avatar.
+- A shared `thasia-runtime` crate that runs conversion and discovery for both apps.
+- Installers built with cargo-packager (app and DMG on macOS; NSIS, deb and AppImage targets for Windows and Linux), plus a `justfile` as the entry point for checks, runs and packaging.
+- Conversion: ComicInfo metadata in CBZ output (series, number, volume, manga reading direction, front cover), skipping outputs that already exist, retrying only the unfinished volumes, and a confirmation before cancelling.
+- Conversion progress lists every planned volume and page count when the run starts and shows elapsed time.
+- Scanning shows extraction progress, can be cancelled, and warns when duplicate chapter folders are merged.
+- Discover skips chapters already on disk, can cancel downloads, opens the output folder and starts a conversion from finished downloads.
+- Logs rotate under the app data directory.
+- Outbound HTTPS offers hybrid post-quantum key exchange (`X25519MLKEM768`) first, pinned by regression tests.
+
+### Changed
+
+- WebP is the default image format for new settings.
+- Archive extraction runs in parallel.
+- Cancelling a conversion stops within about a second and a half instead of waiting for in-flight pages.
+
+### Fixed
+
+- A cancelled volume no longer leaves a temporary file in the output folder.
+- Output files follow the user's umask instead of being readable only by the owner.
+- The ComicInfo series name no longer includes the volume suffix from the file name.
+- The cover badge in the page editor is readable over thumbnails.
+- Typing a new page count into a volume's size field replaces the old value.
+
 ## [0.6.1] - 2026-12-07
 
 ### Changed

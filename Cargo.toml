@@ -13,7 +13,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.6.1"
+version = "0.7.0"
 authors = ["LuMiSxh"]
 license = "BSD-3-Clause"
 repository = "https://github.com/LuMiSxh/Thasia"
