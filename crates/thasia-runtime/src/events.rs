@@ -32,7 +32,6 @@ pub struct VolumeStartEvent {
 pub struct ImageProgressEvent {
     pub volume_num: u32,
     pub current: u32,
-    pub total: u32,
     pub elapsed_secs: f64,
     pub pages_per_sec: f64,
     pub estimated_remaining_secs: Option<f64>,

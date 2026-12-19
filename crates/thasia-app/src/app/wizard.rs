@@ -3,7 +3,7 @@
 use crate::app::backend::settle;
 use crate::app::{AppRoot, PagePreviewState, Route};
 use crate::images;
-use crate::state::wizard::{ConversionPhase, ConversionRunState, EditingVolume, WizardStepId};
+use crate::state::wizard::{ConversionPhase, ConversionRunState, WizardStepId};
 use crate::views::encoding::EncodingTarget;
 use gpui_kit::*;
 use std::collections::BTreeSet;
@@ -269,16 +269,13 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(&count) = self.wizard.volume_sizes.get(idx) else {
+        let Some(count) = self.wizard.begin_volume_edit(idx) else {
             return;
         };
-        self.wizard.editing_volume = Some(EditingVolume {
-            idx,
-            original: count,
-        });
         self.wizard_edit_volume_input.update(cx, |s, cx| {
             s.set_value(count.to_string(), window, cx);
             s.focus(window, cx);
+            s.select_all(window, cx);
         });
         cx.notify();
     }

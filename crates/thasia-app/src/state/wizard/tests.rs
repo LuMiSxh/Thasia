@@ -282,6 +282,25 @@ fn changing_the_source_invalidates_later_steps() {
 }
 
 #[test]
+fn typed_volume_sizes_are_applied_and_committed() {
+    let mut w = scanned_wizard();
+    assert_eq!(w.volume_sizes, vec![2, 1]);
+
+    assert_eq!(w.begin_volume_edit(0), Some(2));
+    w.apply_volume_edit_text(" 1 ");
+    w.finish_volume_edit();
+    assert_eq!(w.begin_volume_edit(1), Some(1));
+    w.apply_volume_edit_text("2");
+    w.finish_volume_edit();
+
+    assert_eq!(w.volume_sizes, vec![1, 2]);
+    assert_eq!(w.volume_assignment_blocker(), None);
+    w.commit_volume_assignment();
+    let pages: Vec<usize> = w.page_edits.iter().map(|v| v.pages.len()).collect();
+    assert_eq!(pages, vec![2, 2]);
+}
+
+#[test]
 fn cancelling_a_volume_edit_restores_the_size() {
     let mut w = scanned_wizard();
     w.editing_volume = Some(EditingVolume {

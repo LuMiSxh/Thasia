@@ -390,15 +390,12 @@ impl AppRoot {
             &self.wizard_edit_volume_input,
             |this, input, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
-                    if let Some(editing) = this.wizard.editing_volume
-                        && let Some(slot) = this.wizard.volume_sizes.get_mut(editing.idx)
-                    {
-                        *slot = input.read(cx).value().trim().parse::<usize>().unwrap_or(0);
-                        cx.notify();
-                    }
+                    let text = input.read(cx).value().to_string();
+                    this.wizard.apply_volume_edit_text(&text);
+                    cx.notify();
                 }
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    this.wizard.editing_volume = None;
+                    this.wizard.finish_volume_edit();
                     cx.notify();
                 }
                 _ => {}

@@ -370,7 +370,7 @@ impl AppRoot {
                                                         .when(is_cover, |tile| {
                                                             tile.child(tile_badge(
                                                                 px(4.),
-                                                                ui::Badge::accent("Cover")
+                                                                ui::Badge::solid("Cover")
                                                                     .text_size(px(8.)),
                                                             ))
                                                         })

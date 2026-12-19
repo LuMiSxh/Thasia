@@ -1,6 +1,27 @@
 use super::*;
 
 impl WizardState {
+    /// Start editing the size of output volume `idx`; returns its current size.
+    pub(crate) fn begin_volume_edit(&mut self, idx: usize) -> Option<usize> {
+        let original = *self.volume_sizes.get(idx)?;
+        self.editing_volume = Some(EditingVolume { idx, original });
+        Some(original)
+    }
+
+    /// Apply the text typed into the volume-size field; text that is not a
+    /// number counts as 0, which the volume blocker reports.
+    pub(crate) fn apply_volume_edit_text(&mut self, text: &str) {
+        if let Some(editing) = self.editing_volume
+            && let Some(slot) = self.volume_sizes.get_mut(editing.idx)
+        {
+            *slot = text.trim().parse().unwrap_or(0);
+        }
+    }
+
+    pub(crate) fn finish_volume_edit(&mut self) {
+        self.editing_volume = None;
+    }
+
     pub(crate) fn cancel_volume_edit(&mut self) -> bool {
         let Some(editing) = self.editing_volume.take() else {
             return false;

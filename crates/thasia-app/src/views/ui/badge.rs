@@ -10,6 +10,8 @@ use thasia_runtime::events::RuntimeState;
 pub(crate) enum BadgeTone {
     Default,
     Accent,
+    /// Opaque accent fill, readable over page thumbnails.
+    Solid,
     Mono,
     Success,
     Warning,
@@ -39,6 +41,10 @@ impl Badge {
         Self::new(content).tone(BadgeTone::Accent)
     }
 
+    pub(crate) fn solid(content: impl IntoElement) -> Self {
+        Self::new(content).tone(BadgeTone::Solid)
+    }
+
     pub(crate) fn mono(content: impl IntoElement) -> Self {
         Self::new(content).tone(BadgeTone::Mono)
     }
@@ -66,6 +72,7 @@ impl RenderOnce for Badge {
                 lumi.accent.opacity(0.10),
                 lumi.accent.opacity(0.30),
             ),
+            BadgeTone::Solid => (lumi.on_accent, lumi.accent_fill, lumi.accent_fill),
             BadgeTone::Success => (lumi.success.fg, lumi.success.bg, lumi.success.border),
             BadgeTone::Warning => (lumi.warning.fg, lumi.warning.bg, lumi.warning.border),
             BadgeTone::Danger => (lumi.danger.fg, lumi.danger.bg, lumi.danger.border),

@@ -44,8 +44,35 @@ impl From<&ConvertOptions> for PackageSelection {
             output_format: options.output_format,
             direction: options.direction,
             bundle: options.bundle,
-            series: options.output_name.trim().to_string(),
+            series: series_title(&options.output_name),
         }
+    }
+}
+
+/// The series name for ComicInfo: the output name without a trailing volume
+/// marker such as `v01`, `Vol. 1` or `Volume 01`, which `<Volume>` already carries.
+fn series_title(output_name: &str) -> String {
+    const SEPARATORS: &[char] = &[' ', '.', '_', '-'];
+    let name = output_name.trim();
+    let without_number = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if without_number.len() == name.len() {
+        return name.to_string();
+    }
+    let marker_end = without_number.trim_end_matches(SEPARATORS);
+    let lower = marker_end.to_ascii_lowercase();
+    let Some(marker) = ["volume", "vol", "v"]
+        .into_iter()
+        .find(|marker| lower.ends_with(marker))
+    else {
+        return name.to_string();
+    };
+    let title = &marker_end[..marker_end.len() - marker.len()];
+    let standalone = title.is_empty() || title.ends_with(SEPARATORS);
+    let title = title.trim_end_matches(SEPARATORS);
+    if standalone && !title.is_empty() {
+        title.to_string()
+    } else {
+        name.to_string()
     }
 }
 
@@ -215,7 +242,6 @@ fn emit_image_progress(
     events.emit(ConversionEvent::ImageProgress(ImageProgressEvent {
         volume_num,
         current,
-        total,
         elapsed_secs: elapsed.as_secs_f64(),
         pages_per_sec,
         estimated_remaining_secs: estimated_remaining(elapsed, current, total),
@@ -269,6 +295,23 @@ mod tests {
             },
             page_number: 0.0,
             is_cover: false,
+        }
+    }
+
+    #[test]
+    fn series_title_drops_the_trailing_volume_marker() {
+        let cases = [
+            ("Title v01", "Title"),
+            ("Title - Vol. 1", "Title"),
+            ("Title Volume 01", "Title"),
+            ("Title_V2", "Title"),
+            ("Title", "Title"),
+            ("Dev 01", "Dev 01"),
+            ("Title 2", "Title 2"),
+            ("v01", "v01"),
+        ];
+        for (name, series) in cases {
+            assert_eq!(series_title(name), series, "{name}");
         }
     }
 
