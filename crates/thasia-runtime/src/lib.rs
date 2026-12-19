@@ -1,0 +1,94 @@
+//! UI-agnostic application services.
+//!
+//! Everything in this crate is async and Tokio-based. Callers on another
+//! executor (such as GPUI) run these methods on the application's Tokio
+//! runtime and exchange results over channels or `watch` receivers.
+
+pub mod conversion;
+pub mod discovery;
+pub mod error;
+pub mod events;
+pub mod paths;
+pub mod pipeline_plan;
+pub mod scan;
+pub mod settings;
+pub mod state;
+
+use crate::discovery::download_series;
+use crate::error::AppResult;
+use crate::events::{ConversionEvent, ConversionSummary, DownloadEvent};
+use crate::state::{ConvState, ConvertOptions, DiscoveryState, StateError, VolumeEdit, VolumeMeta};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use tokio::sync::mpsc;
+
+/// Shared handle to the Thasia backend services.
+#[derive(Clone)]
+pub struct AppServices {
+    conv: Arc<RwLock<ConvState>>,
+    discovery: Arc<DiscoveryState>,
+}
+
+impl AppServices {
+    /// Create services rooted at the platform app data directory.
+    pub fn new(app_data_dir: PathBuf) -> Result<Self, StateError> {
+        Ok(Self {
+            conv: Arc::new(RwLock::new(ConvState::default())),
+            discovery: Arc::new(DiscoveryState::new(app_data_dir)?),
+        })
+    }
+
+    pub fn discovery(&self) -> &DiscoveryState {
+        &self.discovery
+    }
+
+    pub async fn scan_source(&self, source_path: PathBuf) -> AppResult<Vec<VolumeMeta>> {
+        scan::scan_source(&self.conv, source_path).await
+    }
+
+    pub async fn scan_current_source(&self) -> AppResult<Vec<VolumeMeta>> {
+        scan::scan_current_source(&self.conv).await
+    }
+
+    pub fn cancel_conversion(&self) -> AppResult<()> {
+        let state = self.conv.read()?;
+        state
+            .cancel
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub fn last_output_dir(&self) -> AppResult<Option<PathBuf>> {
+        Ok(self.conv.read()?.last_output_dir.clone())
+    }
+
+    /// Convert the current scan, streaming progress to `events`.
+    pub async fn convert(
+        &self,
+        options: ConvertOptions,
+        edits: Vec<VolumeEdit>,
+        events: mpsc::UnboundedSender<ConversionEvent>,
+    ) -> AppResult<ConversionSummary> {
+        let sink = crate::conversion::ConversionEvents::new(events);
+        Ok(crate::conversion::run_conversion(options, edits, &self.conv, &sink).await?)
+    }
+
+    /// Download selected chapters, streaming progress to `events`.
+    pub async fn download_series(
+        &self,
+        manga_id: i64,
+        chapters: Vec<thasia_source::suwayomi::ChapterMeta>,
+        convert_after: bool,
+        events: mpsc::UnboundedSender<DownloadEvent>,
+    ) -> AppResult<()> {
+        download_series(
+            &self.discovery,
+            &self.conv,
+            manga_id,
+            chapters,
+            convert_after,
+            events,
+        )
+        .await
+    }
+}

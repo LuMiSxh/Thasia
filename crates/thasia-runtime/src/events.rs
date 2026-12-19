@@ -1,0 +1,130 @@
+//! Progress and completion payloads shared between runtime services and the UI.
+
+use serde::{Deserialize, Serialize};
+
+pub use thasia_source::suwayomi::RuntimeState;
+
+/// Emitted when a volume starts converting.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolumeStartEvent {
+    pub volume_num: u32,
+    pub volume_name: String,
+    pub total_volumes: u32,
+}
+
+/// Emitted after each source page is processed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImageProgressEvent {
+    pub volume_num: u32,
+    pub current: u32,
+    pub total: u32,
+    pub elapsed_secs: f64,
+    pub pages_per_sec: f64,
+    pub estimated_remaining_secs: Option<f64>,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub passthrough_pages: u32,
+    pub encoded_pages: u32,
+    pub fetch_ms: f64,
+    pub decode_ms: f64,
+    pub transform_ms: f64,
+    pub encode_ms: f64,
+}
+
+/// Emitted when a volume finishes (success or failure).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolumeCompleteEvent {
+    pub volume_num: u32,
+    pub status: VolumeStatus,
+    pub error: Option<String>,
+    pub output_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeStatus {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// Events emitted by `AppServices::convert`.
+#[derive(Debug, Clone)]
+pub enum ConversionEvent {
+    VolumeStarted(VolumeStartEvent),
+    ImageProgress(ImageProgressEvent),
+    VolumeCompleted(VolumeCompleteEvent),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionOutput {
+    pub volume_num: u32,
+    pub volume_name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversionStatus {
+    Completed,
+    CompletedWithFailures,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionSummary {
+    pub status: ConversionStatus,
+    pub successful: u32,
+    pub failed: u32,
+    pub duration_secs: f64,
+    pub total_pages: u32,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub passthrough_pages: u32,
+    pub encoded_pages: u32,
+    pub fetch_ms: f64,
+    pub decode_ms: f64,
+    pub transform_ms: f64,
+    pub encode_ms: f64,
+    pub outputs: Vec<ConversionOutput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadStartEvent {
+    pub series_title: String,
+    pub total_chapters: u32,
+}
+
+/// Phase of an in-progress chapter download batch.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChapterDownloadPhase {
+    /// Waiting for the next chapter to finish downloading.
+    Downloading,
+    /// A single chapter finished downloading.
+    Complete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChapterDownloadEvent {
+    pub current_chapter: String,
+    pub current: u32,
+    pub total: u32,
+    pub phase: ChapterDownloadPhase,
+    pub tick: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadCompleteEvent {
+    pub success: bool,
+    pub error: Option<String>,
+    pub output_dir: Option<String>,
+}
+
+/// Events emitted by `AppServices::download_series`.
+#[derive(Debug, Clone)]
+pub enum DownloadEvent {
+    Start(DownloadStartEvent),
+    Chapter(ChapterDownloadEvent),
+    Complete(DownloadCompleteEvent),
+}
