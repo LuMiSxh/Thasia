@@ -93,11 +93,9 @@ pub fn classify_image_tone(img: &DynamicImage) -> ImageTone {
     if let Some(rgb) = img.as_rgb8() {
         let raw = rgb.as_raw();
         let mut sample = ToneSample::default();
-        let mut i = 0u64;
-        while i < pixel_count {
+        for i in (0..pixel_count).step_by(step as usize) {
             let base = (i as usize) * 3;
             sample.push(raw[base], raw[base + 1], raw[base + 2]);
-            i += step;
         }
         return sample.classify();
     }
@@ -105,20 +103,16 @@ pub fn classify_image_tone(img: &DynamicImage) -> ImageTone {
     if let Some(rgba) = img.as_rgba8() {
         let raw = rgba.as_raw();
         let mut sample = ToneSample::default();
-        let mut i = 0u64;
-        while i < pixel_count {
+        for i in (0..pixel_count).step_by(step as usize) {
             let base = (i as usize) * 4;
             sample.push(raw[base], raw[base + 1], raw[base + 2]);
-            i += step;
         }
         return sample.classify();
     }
 
     // Slow path: 16-bit / float images — virtual dispatch through DynamicImage.
     let mut sample = ToneSample::default();
-    let mut i = 0u64;
-
-    while i < pixel_count {
+    for i in (0..pixel_count).step_by(step as usize) {
         let x = (i % width) as u32;
         let y = (i / width) as u32;
         let channels = img.get_pixel(x, y).0;
@@ -126,8 +120,6 @@ pub fn classify_image_tone(img: &DynamicImage) -> ImageTone {
         if channels.len() >= 3 {
             sample.push(channels[0], channels[1], channels[2]);
         }
-
-        i += step;
     }
 
     sample.classify()
@@ -146,14 +138,12 @@ fn classify_luma_image(img: &DynamicImage) -> ImageTone {
         let raw = luma.as_raw();
         let mut bw_count = 0u32;
         let mut total = 0u32;
-        let mut i = 0u64;
-        while i < pixel_count {
+        for i in (0..pixel_count).step_by(step as usize) {
             let y = raw[i as usize];
             if y <= DARK_LUMA_THRESHOLD || y >= LIGHT_LUMA_THRESHOLD {
                 bw_count += 1;
             }
             total += 1;
-            i += step;
         }
         return if total > 0 && (bw_count as f32 / total as f32) > LINE_ART_BW_THRESHOLD {
             ImageTone::LineArt

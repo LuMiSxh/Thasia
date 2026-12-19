@@ -23,7 +23,7 @@ pub struct UpdateInfo {
     pub available: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Default, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum RuntimeState {
     NotInstalled,

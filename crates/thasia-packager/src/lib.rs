@@ -9,17 +9,49 @@ pub use epub::EpubGenerator;
 pub use error::{PackagerError, Result};
 pub use raw::RawGenerator;
 
-use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use thasia_core::models::ProcessedImage;
 
 #[cfg(test)]
 mod tests;
 
-#[async_trait]
-pub trait Generator: Send {
-    async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()>;
-    async fn add_page(&mut self, image: ProcessedImage) -> Result<()>;
-    fn output_path(&self) -> Option<PathBuf>;
-    async fn finalize(self: Box<Self>) -> Result<()>;
+/// The container writers, dispatched statically.
+pub enum Generator {
+    Cbz(CbzGenerator),
+    Epub(EpubGenerator),
+    Raw(RawGenerator),
+}
+
+impl Generator {
+    pub async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
+        match self {
+            Self::Cbz(g) => g.init(output_dir, volume_name).await,
+            Self::Epub(g) => g.init(output_dir, volume_name).await,
+            Self::Raw(g) => g.init(output_dir, volume_name).await,
+        }
+    }
+
+    pub async fn add_page(&mut self, image: ProcessedImage) -> Result<()> {
+        match self {
+            Self::Cbz(g) => g.add_page(image).await,
+            Self::Epub(g) => g.add_page(image).await,
+            Self::Raw(g) => g.add_page(image).await,
+        }
+    }
+
+    pub fn output_path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Cbz(g) => g.output_path(),
+            Self::Epub(g) => g.output_path(),
+            Self::Raw(g) => g.output_path(),
+        }
+    }
+
+    pub async fn finalize(self) -> Result<()> {
+        match self {
+            Self::Cbz(g) => g.finalize().await,
+            Self::Epub(g) => g.finalize().await,
+            Self::Raw(g) => g.finalize().await,
+        }
+    }
 }

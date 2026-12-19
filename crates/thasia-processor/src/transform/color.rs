@@ -78,7 +78,10 @@ fn enhance_channels(
 }
 
 #[inline(always)]
-#[allow(clippy::excessive_precision)]
+#[expect(
+    clippy::excessive_precision,
+    reason = "Oklab matrix coefficients are kept at their published precision"
+)]
 fn to_oklab(r: u8, g: u8, b: u8, linear: &[f32; 256]) -> (f32, f32, f32) {
     let r = linear[r as usize];
     let g = linear[g as usize];
@@ -96,7 +99,10 @@ fn to_oklab(r: u8, g: u8, b: u8, linear: &[f32; 256]) -> (f32, f32, f32) {
 }
 
 #[inline(always)]
-#[allow(clippy::excessive_precision)]
+#[expect(
+    clippy::excessive_precision,
+    reason = "Oklab matrix coefficients are kept at their published precision"
+)]
 fn from_oklab(l: f32, a: f32, b: f32) -> [u8; 3] {
     let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
     let m_ = l - 0.1055613458 * a - 0.0638541728 * b;

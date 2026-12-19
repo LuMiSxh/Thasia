@@ -3,12 +3,9 @@
 use crate::models::ParsedImage;
 
 /// How chapters/scan-volumes are grouped into output volumes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
-#[cfg_attr(feature = "tauri", serde(rename_all = "snake_case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
 pub enum BundleMode {
     /// Group pages by detected volume number.
     #[default]
@@ -38,7 +35,7 @@ pub fn build_volume_name(naming: &VolumeNaming, vol_num: u32, total_volumes: usi
     if total_volumes <= 1 && naming.hide_single_volume {
         naming.name.to_string()
     } else {
-        format!("{}{}{}", naming.name, naming.separator, vol_num)
+        format!("{}{}{vol_num}", naming.name, naming.separator)
     }
 }
 

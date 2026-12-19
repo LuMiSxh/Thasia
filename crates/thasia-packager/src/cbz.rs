@@ -1,5 +1,4 @@
-use crate::{Generator, PackagerError, Result, transaction};
-use async_trait::async_trait;
+use crate::{PackagerError, Result, transaction};
 use async_zip::{
     Compression, ZipEntryBuilder, base::write::ZipFileWriter as BaseZipFileWriter,
     tokio::write::ZipFileWriter,
@@ -10,6 +9,7 @@ use tokio::fs::File;
 
 const COMIC_INFO: &str = include_str!("../templates/comic_info.xml");
 
+#[derive(Default)]
 pub struct CbzGenerator {
     writer: Option<ZipFileWriter<File>>,
     output_path: Option<PathBuf>,
@@ -20,25 +20,10 @@ pub struct CbzGenerator {
 
 impl CbzGenerator {
     pub fn new() -> Self {
-        Self {
-            writer: None,
-            output_path: None,
-            staging_path: None,
-            volume_name: String::new(),
-            page_count: 0,
-        }
+        Self::default()
     }
-}
 
-impl Default for CbzGenerator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl Generator for CbzGenerator {
-    async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
+    pub async fn init(&mut self, output_dir: &Path, volume_name: &str) -> Result<()> {
         tokio::fs::create_dir_all(output_dir).await?;
         let safe_volume_name = sanitize_filename_component(volume_name)?;
         let path = output_dir.join(format!("{safe_volume_name}.cbz"));
@@ -51,7 +36,7 @@ impl Generator for CbzGenerator {
         Ok(())
     }
 
-    async fn add_page(&mut self, img: ProcessedImage) -> Result<()> {
+    pub async fn add_page(&mut self, img: ProcessedImage) -> Result<()> {
         let writer = self
             .writer
             .as_mut()
@@ -77,11 +62,11 @@ impl Generator for CbzGenerator {
         Ok(())
     }
 
-    fn output_path(&self) -> Option<PathBuf> {
+    pub fn output_path(&self) -> Option<PathBuf> {
         self.output_path.clone()
     }
 
-    async fn finalize(mut self: Box<Self>) -> Result<()> {
+    pub async fn finalize(mut self) -> Result<()> {
         let mut writer = self
             .writer
             .take()

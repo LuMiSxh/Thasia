@@ -141,7 +141,7 @@ impl SuwayomiManager {
                 Ok(port)
             }
             Err(e) => {
-                let _ = self.kill_child().await;
+                self.kill_child().await;
                 self.set_state(RuntimeState::Error {
                     message: e.to_string(),
                 })
@@ -152,11 +152,7 @@ impl SuwayomiManager {
     }
 
     pub async fn stop(&self) -> Result<()> {
-        let port = match self.snapshot().await {
-            RuntimeState::Ready { port } => Some(port),
-            _ => None,
-        };
-        if let Some(port) = port {
+        if let RuntimeState::Ready { port } = self.snapshot().await {
             let _ = self
                 .http
                 .post(format!("http://127.0.0.1:{port}/api/v1/global/shutdown"))
@@ -228,8 +224,7 @@ impl SuwayomiManager {
                 .get(&url)
                 .send()
                 .await
-                .map(|r| r.status().is_success())
-                .unwrap_or(false)
+                .is_ok_and(|r| r.status().is_success())
             {
                 return Ok(());
             }
@@ -240,13 +235,12 @@ impl SuwayomiManager {
         ))
     }
 
-    async fn kill_child(&self) -> Result<()> {
+    async fn kill_child(&self) {
         let mut child = self.child.lock().await;
         if let Some(mut child) = child.take() {
             let _ = child.kill().await;
             let _ = child.wait().await;
         }
-        Ok(())
     }
 }
 
@@ -347,15 +341,13 @@ async fn fixup_kcef_layout(_data_dir: &std::path::Path) {}
 /// builds. The current build writes a single overwriting `hs_err.log`, so the
 /// historical dumps just clutter the logs directory.
 async fn sweep_old_crash_dumps(log_dir: &std::path::Path) {
-    let mut read_dir = match tokio::fs::read_dir(log_dir).await {
-        Ok(read_dir) => read_dir,
-        Err(_) => return,
+    let Ok(mut read_dir) = tokio::fs::read_dir(log_dir).await else {
+        return;
     };
     while let Ok(Some(entry)) = read_dir.next_entry().await {
-        let name = entry.file_name();
-        let name = match name.to_str() {
-            Some(name) => name,
-            None => continue,
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
         };
         if name.starts_with("hs_err_pid") && name.ends_with(".log") {
             let _ = tokio::fs::remove_file(entry.path()).await;

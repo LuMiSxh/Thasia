@@ -25,6 +25,8 @@ pub struct SuwayomiClient {
 }
 
 impl SuwayomiClient {
+    /// Connects to the local Suwayomi-Server instance over plain HTTP on `127.0.0.1`
+    /// (loopback-only; TLS / post-quantum key exchange is out of scope here).
     pub fn new(port: u16) -> Self {
         Self {
             base_url: format!("http://127.0.0.1:{port}/api/v1"),
@@ -370,8 +372,7 @@ impl SuwayomiClient {
 
         if !status.is_success() {
             return Err(SourceError::suwayomi(format!(
-                "GraphQL error ({}): {}",
-                status, text
+                "GraphQL error ({status}): {text}"
             )));
         }
 
@@ -380,10 +381,7 @@ impl SuwayomiClient {
         if let Some(errors) = gql_resp.errors
             && !errors.is_empty()
         {
-            return Err(SourceError::suwayomi(format!(
-                "GraphQL errors: {:?}",
-                errors
-            )));
+            return Err(SourceError::suwayomi(format!("GraphQL errors: {errors:?}")));
         }
 
         gql_resp.data.ok_or_else(|| {
@@ -546,38 +544,33 @@ struct FetchChapterPagesPayload {
 }
 
 fn chapter_meta(chapter: ChapterGql) -> ChapterMeta {
-    let name = chapter.name;
+    let volume_number = parse_volume_from_name(&chapter.name);
     ChapterMeta {
         id: chapter.id,
-        name: name.clone(),
+        name: chapter.name,
         chapter_number: chapter.chapter_number,
-        volume_number: parse_volume_from_name(&name),
+        volume_number,
         scanlator: chapter.scanlator,
         downloaded: chapter.is_downloaded,
     }
 }
 
-static VOLUME_RE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(?i)\bvol(?:ume)?\.?\s*(\d+)\b").ok());
+// The pattern is a constant literal, so compilation cannot fail at runtime.
+static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bvol(?:ume)?\.?\s*(\d+)\b").expect("volume regex is a valid literal")
+});
 
 fn parse_volume_from_name(name: &str) -> Option<u32> {
-    VOLUME_RE
-        .as_ref()
-        .and_then(|regex| regex.captures(name))
-        .and_then(|caps| caps.get(1))
-        .and_then(|m| m.as_str().parse::<u32>().ok())
+    let captures = VOLUME_RE.captures(name)?;
+    captures.get(1)?.as_str().parse().ok()
 }
 
 fn image_extension(content_type: Option<&str>, url: &str) -> Option<&'static str> {
     if let Some(content_type) = content_type {
-        return match content_type
-            .split(';')
-            .next()
-            .unwrap_or(content_type)
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        let mime = content_type
+            .split_once(';')
+            .map_or(content_type, |(mime, _)| mime);
+        return match mime.trim().to_ascii_lowercase().as_str() {
             "image/jpeg" | "image/jpg" => Some("jpg"),
             "image/png" => Some("png"),
             "image/webp" => Some("webp"),
@@ -586,14 +579,14 @@ fn image_extension(content_type: Option<&str>, url: &str) -> Option<&'static str
         };
     }
 
-    let path = url.split('?').next().unwrap_or(url);
+    let path = url.split_once('?').map_or(url, |(path, _)| path);
     match Path::new(path)
         .extension()
         .and_then(|ext| ext.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("jpg") | Some("jpeg") => Some("jpg"),
+        Some("jpg" | "jpeg") => Some("jpg"),
         Some("png") => Some("png"),
         Some("webp") => Some("webp"),
         Some("avif") => Some("avif"),

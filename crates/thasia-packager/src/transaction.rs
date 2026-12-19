@@ -1,5 +1,5 @@
 use crate::{PackagerError, Result};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tempfile::{TempDir, TempPath};
 
 pub(crate) async fn staging_file(directory: &Path) -> Result<TempPath> {
@@ -68,7 +68,7 @@ pub(crate) async fn commit(staged: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn remove_path(path: &PathBuf) -> std::io::Result<()> {
+async fn remove_path(path: &Path) -> std::io::Result<()> {
     let metadata = tokio::fs::symlink_metadata(path).await?;
     if metadata.is_dir() {
         tokio::fs::remove_dir_all(path).await

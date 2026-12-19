@@ -33,9 +33,8 @@ pub fn sanitize_filename_component(input: &str) -> Result<String> {
     }
 
     let stem = cleaned
-        .split('.')
-        .next()
-        .unwrap_or(cleaned)
+        .split_once('.')
+        .map_or(cleaned, |(stem, _)| stem)
         .to_ascii_uppercase();
     if WINDOWS_RESERVED_NAMES.contains(&stem.as_str()) {
         return Err(ThasiaError::WindowsReservedFilename {

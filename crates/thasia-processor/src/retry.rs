@@ -15,11 +15,11 @@ where
 
     retry(backoff, || async {
         operation().await.inspect_err(|err| {
-            warn!("Transient error in {}: {}. Retrying...", context, err);
+            warn!("Transient error in {context}: {err}. Retrying...");
         })
     })
     .await
     .inspect_err(|_| {
-        error!("Exhausted retries for {}", context);
+        error!("Exhausted retries for {context}");
     })
 }

@@ -46,7 +46,7 @@ async fn finalized_cbz_replaces_existing_output() {
     let final_path = output.path().join("Volume 1.cbz");
     tokio::fs::write(&final_path, b"previous").await.unwrap();
 
-    let mut generator: Box<dyn Generator> = Box::new(CbzGenerator::new());
+    let mut generator = Generator::Cbz(CbzGenerator::new());
     generator.init(output.path(), "Volume 1").await.unwrap();
     generator.add_page(image()).await.unwrap();
     generator.finalize().await.unwrap();
@@ -63,7 +63,7 @@ async fn raw_output_replaces_the_whole_previous_directory() {
         .await
         .unwrap();
 
-    let mut generator: Box<dyn Generator> = Box::new(RawGenerator::new());
+    let mut generator = Generator::Raw(RawGenerator::new());
     generator.init(output.path(), "Volume 1").await.unwrap();
     generator.add_page(image()).await.unwrap();
     generator.finalize().await.unwrap();

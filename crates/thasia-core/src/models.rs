@@ -1,30 +1,21 @@
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub struct ChapterIdentifier {
     pub volume: Option<u32>,
     pub chapter: Option<f32>, // Float supports things like "Chapter 10.5"
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub struct DiscoveredImage {
     pub absolute_path: PathBuf,
     pub relative_path: String, // e.g. "Season 1/Ch 04/001.jpg"
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub struct ParsedImage {
     pub source: DiscoveredImage,
     pub identifier: ChapterIdentifier,
@@ -35,10 +26,8 @@ pub struct ParsedImage {
     pub is_cover: bool,
 }
 
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub struct ProcessedImage {
     pub parsed_data: ParsedImage,
     pub image_data: Vec<u8>,
@@ -48,11 +37,8 @@ pub struct ProcessedImage {
     pub stats: ProcessingStats,
 }
 
-#[derive(Debug, Clone, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub struct ProcessingStats {
     pub input_bytes: u64,
     pub output_bytes: u64,
@@ -65,11 +51,8 @@ pub struct ProcessingStats {
 }
 
 /// Target image encoding format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum ImageFormat {
     /// AVIF (AV1 Image Format) — best compression, slowest encoding.
     #[default]
@@ -81,11 +64,8 @@ pub enum ImageFormat {
 }
 
 /// AVIF quality and size trade-off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum QualityProfile {
     /// Preserve fine linework and gradients, at the cost of larger files.
     #[default]
@@ -97,11 +77,8 @@ pub enum QualityProfile {
 }
 
 /// Optional color enhancement for washed-out color pages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum ColorEnhanceMode {
     /// Leave colors untouched.
     #[default]
@@ -115,11 +92,8 @@ pub enum ColorEnhanceMode {
 }
 
 /// Optional sharpening for soft scans.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum SharpenMode {
     /// Leave sharpness untouched.
     #[default]
@@ -129,11 +103,8 @@ pub enum SharpenMode {
 }
 
 /// Output container format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum OutputFormat {
     /// Comic Book ZIP — widely supported by comic readers.
     #[default]
@@ -145,11 +116,8 @@ pub enum OutputFormat {
 }
 
 /// EPUB reading direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(
-    feature = "tauri",
-    derive(serde::Serialize, serde::Deserialize, specta::Type)
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "tauri", derive(specta::Type))]
 pub enum Direction {
     /// Left-to-right (Western comics, manhwa).
     #[default]

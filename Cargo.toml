@@ -5,6 +5,8 @@ members = [
     "crates/thasia-parser",
     "crates/thasia-processor",
     "crates/thasia-source",
+    "crates/thasia-runtime",
+    "crates/thasia-app",
     "src-tauri",
 ]
 resolver = "2"
@@ -19,14 +21,12 @@ repository = "https://github.com/LuMiSxh/Thasia"
 [workspace.dependencies]
 tokio = { version = "1.52", features = ["full"] }
 rayon = "1.12"
-logos = "0.16"
 backoff = { version = "0.4", features = ["tokio"] }
 miette = { version = "7", features = ["fancy"] }
 thiserror = "2.0"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-indicatif = "0.3"
 async_zip = { version = "0.0.18", features = ["tokio", "deflate"] }
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
@@ -37,7 +37,6 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 walkdir = "2.5"
 tempfile = "3.27"
-async-trait = "0.1"
 ravif = "0.13"
 rav1e = { version = "0.8", default-features = false }
 webp = "0.3"
@@ -50,3 +49,8 @@ url = "2"
 regex = "1"
 natord = "1"
 memmap2 = "0.9"
+
+# Image decoding, zip and AVIF code is unusably slow unoptimised; dependencies
+# rarely change, so optimising them costs one rebuild and keeps dev runs fast.
+[profile.dev.package."*"]
+opt-level = 3
