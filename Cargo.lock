@@ -7331,6 +7331,7 @@ version = "0.7.0"
 dependencies = [
  "dirs 5.0.1",
  "ordered-float",
+ "reqwest 0.13.4",
  "serde",
  "serde_json",
  "tempfile",

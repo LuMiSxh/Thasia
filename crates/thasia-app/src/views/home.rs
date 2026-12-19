@@ -97,7 +97,24 @@ impl AppRoot {
                                     .items_center()
                                     .gap_2()
                                     .child(ui::Badge::mono(format!("v{version}")))
-                                    .child(ui::RuntimeBadge::new(&self.suwayomi).with_icon()),
+                                    .child(ui::RuntimeBadge::new(&self.suwayomi).with_icon())
+                                    .when_some(self.available_update.clone(), |row, update| {
+                                        row.child(
+                                            ui::Button::ghost(
+                                                "home-update-available",
+                                                format!("Update available: v{}", update.version),
+                                            )
+                                            .sm()
+                                            .trailing_icon(IconName::ExternalLink)
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    crate::app::update::open_release_page(
+                                                        &update, cx,
+                                                    );
+                                                },
+                                            ),
+                                        )
+                                    }),
                             )
                             .child(
                                 ui::tracked_text("Thasia", 72., -0.025)

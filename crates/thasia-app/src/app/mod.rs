@@ -2,6 +2,7 @@ mod backend;
 mod discover;
 mod server;
 mod shell;
+pub(crate) mod update;
 mod wizard;
 
 pub(crate) use shell::launch;
@@ -23,6 +24,7 @@ use thasia_core::models::{ImageFormat, QualityProfile};
 use thasia_runtime::AppServices;
 use thasia_runtime::events::RuntimeState;
 use thasia_runtime::settings::{SavedWindowBounds, ThemePreference, UiPreferences};
+use thasia_runtime::updates::AppUpdateInfo;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
@@ -84,6 +86,8 @@ pub(crate) struct AppRoot {
     pub(crate) route: Route,
     pub(crate) dark: bool,
     pub(crate) suwayomi: RuntimeState,
+    /// A newer release than the running app, once the startup check found one.
+    pub(crate) available_update: Option<AppUpdateInfo>,
     pub(crate) focus_handle: FocusHandle,
 
     // Settings UI state
@@ -219,6 +223,7 @@ impl AppRoot {
             route: Route::Home,
             dark,
             suwayomi: RuntimeState::NotRunning,
+            available_update: None,
             focus_handle,
             settings_advanced_open: false,
             settings_saved_pulse: false,
@@ -256,6 +261,9 @@ impl AppRoot {
         };
 
         this.wire_input_subscriptions(window, cx);
+        if this.prefs.user.check_for_updates {
+            this.spawn_update_check(cx);
+        }
 
         this._tasks.push(cx.spawn(async move |this, cx| {
             while let Some(state) = status_rx.recv().await {

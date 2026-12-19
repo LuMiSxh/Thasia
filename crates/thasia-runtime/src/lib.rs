@@ -13,6 +13,7 @@ pub mod pipeline_plan;
 pub mod scan;
 pub mod settings;
 pub mod state;
+pub mod updates;
 
 use crate::discovery::{ExistingChapters, download_series};
 use crate::error::AppResult;
