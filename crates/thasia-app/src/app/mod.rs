@@ -849,7 +849,9 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if self.route != Route::Convert
-            || !(self.wizard_cancel_transient(window, cx) || self.wizard_ask_cancel_conversion(cx))
+            || !(self.wizard_cancel_transient(window, cx)
+                || self.wizard_cancel_scan(cx)
+                || self.wizard_ask_cancel_conversion(cx))
         {
             cx.propagate();
         }

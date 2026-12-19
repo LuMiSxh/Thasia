@@ -5,7 +5,7 @@ pub mod suwayomi;
 mod transaction;
 
 pub use error::{Result, SourceError};
-pub use local::LocalSource;
+pub use local::{ExtractProgress, LocalSource};
 
 use memmap2::Mmap;
 use std::future::Future;

@@ -19,7 +19,7 @@ pub async fn scan_source(
 
     // Build the source — handles both directories and ZIP/CBZ archives
     let source = if LocalSource::is_archive(&source_path) {
-        LocalSource::from_archive(source_path).await?
+        LocalSource::from_archive(source_path, Default::default(), |_| {}).await?
     } else {
         LocalSource::new(source_path)
     };

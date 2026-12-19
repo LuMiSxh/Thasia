@@ -9,6 +9,53 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl AppRoot {
+    /// Extraction progress of the running scan, with the way to stop it.
+    fn render_scan_progress(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.lumi();
+        let wizard = &self.wizard;
+        let (label, fraction) = match wizard.scan_progress {
+            Some(progress) => (
+                format!(
+                    "Extracting archive… {} of {} images",
+                    progress.done, progress.total
+                ),
+                progress.done as f32 / progress.total.max(1) as f32,
+            ),
+            None => ("Scanning…".to_string(), 0.),
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .text_color(palette.text_muted)
+                            .child(label),
+                    )
+                    .child(
+                        ui::Button::danger("setup-cancel-scan", "Cancel")
+                            .sm()
+                            .busy(wizard.scan_cancelling.then_some("Stopping…"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.wizard_cancel_scan(cx);
+                            })),
+                    ),
+            )
+            .child(ui::ProgressBar::new(
+                "setup-scan-progress",
+                fraction,
+                palette.accent,
+            ))
+            .into_any_element()
+    }
+
     pub(crate) fn render_step_setup(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.lumi();
         let weak_mkdir = cx.entity().downgrade();
@@ -170,7 +217,11 @@ impl AppRoot {
 
         let body = ui::Sections::new()
             .child(source_section)
+            .when(wizard.scanning, |col| {
+                col.child(self.render_scan_progress(cx))
+            })
             .child(dest_section)
+            .children(self.scan_warning_alerts(cx))
             .when_some(wizard.scan_error.clone(), |col, error| {
                 col.child(
                     ui::Alert::new(palette.danger)

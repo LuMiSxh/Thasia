@@ -13,6 +13,7 @@ impl WizardState {
 
     pub(crate) fn apply_source_path(&mut self, path: String) {
         self.scan_error = None;
+        self.scan_warnings.clear();
         self.completed_steps.clear();
         let inferred = infer_output_name(&path);
         self.source_path = path;

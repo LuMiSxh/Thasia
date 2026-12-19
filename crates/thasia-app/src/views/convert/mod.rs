@@ -91,6 +91,26 @@ pub(super) enum StepFooter {
 }
 
 impl AppRoot {
+    /// One alert per scan warning (the first few), for Setup and Review.
+    pub(super) fn scan_warning_alerts(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        const SHOWN: usize = 3;
+        let palette = cx.lumi();
+        let warnings = &self.wizard.scan_warnings;
+        let shown = warnings.iter().take(SHOWN).map(|warning| {
+            ui::Alert::new(palette.warning)
+                .title("Duplicate chapter")
+                .body(warning.to_string())
+                .into_any_element()
+        });
+        let hidden = warnings.len().saturating_sub(SHOWN);
+        let more = (hidden > 0).then(|| {
+            ui::Alert::new(palette.warning)
+                .title(format!("{hidden} more duplicate chapters"))
+                .into_any_element()
+        });
+        shown.chain(more).collect()
+    }
+
     pub(crate) fn render_convert(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.lumi();
 

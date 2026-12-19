@@ -424,7 +424,7 @@ pub(crate) async fn download_series(
     let manga = client.manga(manga_id).await?;
     let cancel = {
         let state = conv.read()?;
-        state.cancel.clone()
+        state.download_cancel.clone()
     };
     cancel.store(false, Ordering::SeqCst);
 
@@ -675,7 +675,7 @@ fn chapter_label(chapter: &ChapterMeta) -> String {
 }
 
 /// One decimal place with trailing zeros stripped, so `10.1f32` stays `10.1`.
-fn format_chapter_number(ch: f32) -> String {
+pub(crate) fn format_chapter_number(ch: f32) -> String {
     let formatted = format!("{ch:.1}");
     formatted
         .trim_end_matches('0')

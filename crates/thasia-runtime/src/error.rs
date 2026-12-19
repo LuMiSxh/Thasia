@@ -108,6 +108,7 @@ impl From<SourceError> for AppError {
             SourceError::Zip(_) => "thasia::source::zip",
             SourceError::WalkDir(_) => "thasia::source::walk_dir",
             SourceError::Archive(_) => "thasia::source::archive",
+            SourceError::Cancelled => return Self::Cancelled,
             SourceError::Suwayomi(_) => "thasia::source::suwayomi",
         };
         Self::Source {

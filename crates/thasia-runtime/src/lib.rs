@@ -17,9 +17,12 @@ pub mod state;
 use crate::discovery::{ExistingChapters, download_series};
 use crate::error::AppResult;
 use crate::events::{ConversionEvent, ConversionSummary, DownloadEvent};
-use crate::state::{ConvState, ConvertOptions, DiscoveryState, StateError, VolumeEdit, VolumeMeta};
+use crate::scan::ScanReport;
+use crate::state::{ConvState, ConvertOptions, DiscoveryState, StateError, VolumeEdit};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+pub use thasia_source::ExtractProgress;
 use tokio::sync::mpsc;
 
 /// Shared handle to the Thasia backend services.
@@ -42,30 +45,45 @@ impl AppServices {
         &self.discovery
     }
 
-    pub async fn scan_source(&self, source_path: PathBuf) -> AppResult<Vec<VolumeMeta>> {
-        scan::scan_source(&self.conv, source_path).await
+    /// Scan a folder or archive. Extracting an archive reports its progress to
+    /// `progress` and can be stopped with [`Self::cancel_scan`], which fails the
+    /// scan with `AppError::Cancelled`.
+    pub async fn scan_source(
+        &self,
+        source_path: PathBuf,
+        progress: mpsc::UnboundedSender<ExtractProgress>,
+    ) -> AppResult<ScanReport> {
+        scan::scan_source(&self.conv, source_path, move |update| {
+            let _ = progress.send(update);
+        })
+        .await
     }
 
-    pub async fn scan_current_source(&self) -> AppResult<Vec<VolumeMeta>> {
+    pub async fn scan_current_source(&self) -> AppResult<ScanReport> {
         scan::scan_current_source(&self.conv).await
+    }
+
+    /// Stop the archive extraction of the running scan.
+    pub fn cancel_scan(&self) -> AppResult<()> {
+        tracing::info!("scan cancel requested");
+        self.request_cancel(|state| &state.scan_cancel)
     }
 
     pub fn cancel_conversion(&self) -> AppResult<()> {
         tracing::info!("conversion cancel requested");
-        self.request_cancel()
+        self.request_cancel(|state| &state.cancel)
     }
 
     /// Stop the running chapter download; it reports `DownloadOutcome::Cancelled`.
+    /// A running conversion is not affected.
     pub fn cancel_download(&self) -> AppResult<()> {
         tracing::info!("download cancel requested");
-        self.request_cancel()
+        self.request_cancel(|state| &state.download_cancel)
     }
 
-    fn request_cancel(&self) -> AppResult<()> {
+    fn request_cancel(&self, token: impl Fn(&ConvState) -> &Arc<AtomicBool>) -> AppResult<()> {
         let state = self.conv.read()?;
-        state
-            .cancel
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        token(&state).store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -118,5 +136,32 @@ impl AppServices {
             events,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags(services: &AppServices) -> [bool; 3] {
+        let state = services.conv.read().unwrap();
+        [&state.cancel, &state.download_cancel, &state.scan_cancel]
+            .map(|flag| flag.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn each_cancel_stops_only_its_own_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let services = AppServices::new(dir.path().to_path_buf()).unwrap();
+        assert_eq!(flags(&services), [false, false, false]);
+
+        services.cancel_download().unwrap();
+        assert_eq!(flags(&services), [false, true, false]);
+
+        services.cancel_conversion().unwrap();
+        assert_eq!(flags(&services), [true, true, false]);
+
+        services.cancel_scan().unwrap();
+        assert_eq!(flags(&services), [true, true, true]);
     }
 }

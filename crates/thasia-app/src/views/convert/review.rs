@@ -175,6 +175,14 @@ impl AppRoot {
             }));
 
         let mut body = ui::Sections::new().child(conversion_section);
+        let warning_alerts = self.scan_warning_alerts(cx);
+        if !warning_alerts.is_empty() {
+            body = body.child(
+                ui::Section::new("Scan warnings")
+                    .description("Check these before converting")
+                    .children(warning_alerts),
+            );
+        }
         if let Some(existing_section) = self.render_existing_outputs_section(cx) {
             body = body.child(existing_section);
         }

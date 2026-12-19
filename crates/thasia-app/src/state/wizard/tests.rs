@@ -469,3 +469,38 @@ fn a_cancel_would_discard_the_first_volume_without_a_result() {
     );
     assert_eq!(run.skipped_count(), 1);
 }
+
+fn finish(run: &mut ConversionRunState, volume_num: u32, status: VolumeStatus) {
+    run.on_volume_completed(VolumeCompleteEvent {
+        volume_num,
+        status,
+        error: None,
+        output_path: None,
+    });
+}
+
+#[test]
+fn retry_targets_failed_and_unstarted_volumes_and_rewrites_their_old_outputs() {
+    let mut w = scanned_wizard();
+    assert!(w.build_convert_options().skip_existing);
+    finish(&mut w.run, 1, VolumeStatus::Completed);
+    finish(&mut w.run, 2, VolumeStatus::Failed);
+
+    let volumes: Vec<u32> = w.build_retry_edits().iter().map(|e| e.volume_num).collect();
+
+    assert_eq!(volumes, vec![2, 3]);
+    assert!(!w.build_retry_options().skip_existing);
+}
+
+#[test]
+fn a_second_retry_still_leaves_volumes_finished_in_earlier_runs_alone() {
+    let mut w = scanned_wizard();
+    finish(&mut w.run, 1, VolumeStatus::Completed);
+    finish(&mut w.run, 2, VolumeStatus::Skipped);
+    w.run = ConversionRunState::converting(w.run.settled.clone());
+    finish(&mut w.run, 3, VolumeStatus::Cancelled);
+
+    let volumes: Vec<u32> = w.build_retry_edits().iter().map(|e| e.volume_num).collect();
+
+    assert_eq!(volumes, vec![3]);
+}

@@ -14,10 +14,12 @@ use thasia_core::BundleMode;
 use thasia_core::models::{
     ColorEnhanceMode, Direction, ImageFormat, OutputFormat, QualityProfile, SharpenMode,
 };
+use thasia_runtime::ExtractProgress;
 use thasia_runtime::events::{
     ConversionOutput, ConversionStatus, ConversionSummary, ImageProgressEvent, VolumeCompleteEvent,
     VolumeStartEvent, VolumeStatus,
 };
+use thasia_runtime::scan::ScanWarning;
 use thasia_runtime::settings::UserSettings;
 use thasia_runtime::state::{
     ConvertOptions, PageEditEntry, PageEditSource, VolumeEdit, VolumeMeta,
@@ -121,6 +123,12 @@ pub(crate) struct WizardState {
     pub(crate) create_directory: bool,
     pub(crate) scanning: bool,
     pub(crate) scan_error: Option<String>,
+    /// Archive extraction progress of the running scan; `None` until the first report.
+    pub(crate) scan_progress: Option<ExtractProgress>,
+    /// A cancel was requested for the running scan.
+    pub(crate) scan_cancelling: bool,
+    /// Things to double-check about the scanned source, shown on Setup and Review.
+    pub(crate) scan_warnings: Vec<ScanWarning>,
 
     // Step 2 — Output
     pub(crate) image_format: ImageFormat,
@@ -190,6 +198,9 @@ impl WizardState {
             create_directory: settings.create_directory,
             scanning: false,
             scan_error: None,
+            scan_progress: None,
+            scan_cancelling: false,
+            scan_warnings: Vec::new(),
             image_format: settings.image_format,
             quality_profile: settings.quality_profile,
             max_width: settings.max_width,
@@ -281,6 +292,33 @@ impl WizardState {
             volume_separator: self.volume_separator.clone(),
             hide_single_volume: self.hide_single_volume,
             skip_existing: self.skip_existing,
+        }
+    }
+
+    /// Options for retrying: the retried volumes are rewritten even when an
+    /// older output of the same name exists. Volumes that finished are left out
+    /// by [`Self::build_retry_edits`] instead.
+    pub(crate) fn build_retry_options(&self) -> ConvertOptions {
+        ConvertOptions {
+            skip_existing: false,
+            ..self.build_convert_options()
+        }
+    }
+
+    /// The volumes that did not finish: failed, cancelled or never started.
+    pub(crate) fn build_retry_edits(&self) -> Vec<VolumeEdit> {
+        let mut edits = self.build_volume_edits();
+        edits.retain(|edit| !self.run.settled.contains(&edit.volume_num));
+        edits
+    }
+
+    /// Keep the highest report: workers finish out of order.
+    pub(crate) fn note_scan_progress(&mut self, progress: ExtractProgress) {
+        if self
+            .scan_progress
+            .is_none_or(|seen| progress.done > seen.done)
+        {
+            self.scan_progress = Some(progress);
         }
     }
 

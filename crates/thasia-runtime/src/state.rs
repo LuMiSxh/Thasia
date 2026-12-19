@@ -38,6 +38,11 @@ pub struct ConvState {
     /// Cooperative cancellation flag — set by `cancel_conversion`, polled
     /// between volumes (and at safe checkpoints) by `convert`.
     pub(crate) cancel: Arc<AtomicBool>,
+    /// Stops the running chapter download. Separate from `cancel` so a download
+    /// and a conversion never end each other.
+    pub(crate) download_cancel: Arc<AtomicBool>,
+    /// Stops the running archive extraction of a scan.
+    pub(crate) scan_cancel: Arc<AtomicBool>,
     /// Output directory from the most recent conversion that wrote a volume.
     pub(crate) last_output_dir: Option<PathBuf>,
 }

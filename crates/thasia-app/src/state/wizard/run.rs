@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConversionPhase {
@@ -34,6 +35,9 @@ pub(crate) struct ConversionRunState {
     pub(crate) confirm_cancel: bool,
     pub(crate) elapsed_secs: f64,
     pub(crate) summary: Option<ConversionSummary>,
+    /// Volumes that finished or were skipped as already present, so a retry
+    /// leaves them alone. Carried over from run to retry.
+    pub(crate) settled: BTreeSet<u32>,
 }
 
 impl Default for ConversionRunState {
@@ -48,11 +52,21 @@ impl Default for ConversionRunState {
             confirm_cancel: false,
             elapsed_secs: 0.0,
             summary: None,
+            settled: BTreeSet::new(),
         }
     }
 }
 
 impl ConversionRunState {
+    /// A run that has just started, keeping the volumes `settled` by earlier runs.
+    pub(crate) fn converting(settled: BTreeSet<u32>) -> Self {
+        Self {
+            phase: ConversionPhase::Converting,
+            settled,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn on_volume_started(&mut self, event: VolumeStartEvent) {
         if let Some(existing) = self
             .volumes
@@ -96,6 +110,12 @@ impl ConversionRunState {
         {
             existing.result = Some(event.status);
             existing.error = event.error;
+        }
+        if matches!(
+            event.status,
+            VolumeStatus::Completed | VolumeStatus::Skipped
+        ) {
+            self.settled.insert(event.volume_num);
         }
     }
 

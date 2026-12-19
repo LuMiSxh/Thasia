@@ -6,12 +6,15 @@ use crate::images;
 use crate::state::wizard::{ConversionPhase, ConversionRunState, EditingVolume, WizardStepId};
 use crate::views::encoding::EncodingTarget;
 use gpui_kit::*;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 use thasia_core::BundleMode;
 use thasia_core::models::{ImageFormat, OutputFormat};
+use thasia_runtime::ExtractProgress;
 use thasia_runtime::events::ConversionEvent;
-use thasia_runtime::state::{ConvertOptions, VolumeMeta};
+use thasia_runtime::scan::ScanReport;
+use thasia_runtime::state::{ConvertOptions, VolumeEdit};
 use tokio::sync::{mpsc, oneshot};
 
 impl AppRoot {
@@ -184,14 +187,10 @@ impl AppRoot {
 
     /// Take a finished scan: reset cached thumbnails, seed the volume edits and
     /// name the unit the add-volume field counts.
-    fn adopt_scan(
-        &mut self,
-        volumes: Vec<VolumeMeta>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn adopt_scan(&mut self, report: ScanReport, window: &mut Window, cx: &mut Context<Self>) {
         self.thumbnails.clear();
-        self.wizard.set_scan_result(volumes);
+        self.wizard.set_scan_result(report.volumes);
+        self.wizard.scan_warnings = report.warnings;
         let placeholder = format!("# of {}s", self.wizard.volume_unit());
         self.wizard_new_volume_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx)
@@ -201,30 +200,65 @@ impl AppRoot {
     fn wizard_scan_and_advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wizard.scanning = true;
         self.wizard.scan_error = None;
+        self.wizard.scan_progress = None;
+        self.wizard.scan_cancelling = false;
         cx.notify();
 
         let source_path = PathBuf::from(self.wizard.source_path.clone());
         let services = self.services.clone();
-        self.spawn_backend_in(
-            async move { services.scan_source(source_path).await },
-            window,
-            cx,
-            |this, result, window, cx| {
+        let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<ExtractProgress>();
+        let done = self
+            .run_on_backend(async move { services.scan_source(source_path, progress_tx).await });
+
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(progress) = progress_rx.recv().await {
+                let updated = this.update_in(cx, |this, _, cx| {
+                    this.wizard.note_scan_progress(progress);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+            let result = settle(done.await);
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.wizard.scanning = false;
-                match settle(result) {
-                    Ok(volumes) if volumes.is_empty() => {
+                this.wizard.scan_progress = None;
+                // A cancelled scan drops whatever it produced, even a folder scan too quick to stop.
+                if std::mem::take(&mut this.wizard.scan_cancelling) {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(report) if report.volumes.is_empty() => {
                         this.wizard.scan_error =
                             Some("No supported images were found in this source.".into());
                     }
-                    Ok(volumes) => {
-                        this.adopt_scan(volumes, window, cx);
+                    Ok(report) => {
+                        this.adopt_scan(report, window, cx);
                         this.wizard.advance_to_next();
                         window.focus(&this.focus_handle, cx);
                     }
                     Err(error) => this.wizard.scan_error = Some(error),
                 }
-            },
-        );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stop the running scan (Escape or the Cancel button). Returns whether there was one to stop.
+    pub(crate) fn wizard_cancel_scan(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.wizard.scanning || self.wizard.scan_cancelling {
+            return false;
+        }
+        self.wizard.scan_cancelling = true;
+        if let Err(err) = self.services.cancel_scan() {
+            tracing::warn!(error = %err, "could not request scan cancel");
+            self.wizard.scan_cancelling = false;
+        }
+        cx.notify();
+        true
     }
 
     pub(crate) fn begin_edit_volume_size(
@@ -391,38 +425,42 @@ impl AppRoot {
     // Conversion execution
     pub(crate) fn wizard_start_conversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = self.wizard.build_convert_options();
-        self.run_conversion(options, window, cx);
+        let edits = self.wizard.build_volume_edits();
+        self.run_conversion(
+            options,
+            edits,
+            ConversionRunState::converting(BTreeSet::new()),
+            window,
+            cx,
+        );
     }
 
-    /// Run the conversion again for the volumes that did not finish. Volumes
-    /// that did already have their output, which skipping existing outputs
-    /// leaves alone.
+    /// Run the conversion again for exactly the volumes that did not finish,
+    /// rewriting them even when an older output of the same name exists.
     pub(crate) fn wizard_retry_conversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = ConvertOptions {
-            skip_existing: true,
-            ..self.wizard.build_convert_options()
-        };
-        self.run_conversion(options, window, cx);
+        let options = self.wizard.build_retry_options();
+        let edits = self.wizard.build_retry_edits();
+        let run = ConversionRunState::converting(self.wizard.run.settled.clone());
+        self.run_conversion(options, edits, run, window, cx);
     }
 
     fn run_conversion(
         &mut self,
         options: ConvertOptions,
+        edits: Vec<VolumeEdit>,
+        run: ConversionRunState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         tracing::info!(
             skip_existing = options.skip_existing,
+            volumes = edits.len(),
             "conversion requested from the wizard"
         );
-        self.wizard.run = ConversionRunState {
-            phase: ConversionPhase::Converting,
-            ..ConversionRunState::default()
-        };
+        self.wizard.run = run;
         self.wizard.converting = true;
         cx.notify();
 
-        let edits = self.wizard.build_volume_edits();
         let services = self.services.clone();
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ConversionEvent>();
         let done =
@@ -560,8 +598,8 @@ impl AppRoot {
             |this, result, window, cx| {
                 this.discovery_handoff_loading = false;
                 match settle(result) {
-                    Ok(volumes) => {
-                        this.adopt_scan(volumes, window, cx);
+                    Ok(report) => {
+                        this.adopt_scan(report, window, cx);
                         this.wizard.current_step = WizardStepId::Source;
                         window.focus(&this.focus_handle, cx);
                     }

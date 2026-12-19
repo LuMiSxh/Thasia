@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use thasia_core::models::DiscoveredImage;
 use tokio::sync::mpsc;
 use walkdir::WalkDir;
@@ -19,6 +20,13 @@ const MAX_ARCHIVE_COMPRESSION_RATIO: u64 = 200;
 /// beat 10), and the global rayon pool is left to image processing.
 const MAX_EXTRACT_THREADS: usize = 4;
 const MMAP_MIN_BYTES: u64 = 1024 * 1024;
+
+/// How many of the archive's images have been extracted so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractProgress {
+    pub done: u32,
+    pub total: u32,
+}
 
 #[derive(Debug, Default)]
 pub struct LocalSource {
@@ -44,14 +52,23 @@ impl LocalSource {
     }
 
     /// Extracts a ZIP or CBZ archive to a temp dir and returns a LocalSource over it.
+    ///
+    /// `on_progress` is called as images are extracted (about once per percent).
+    /// Setting `cancel` stops the extraction with [`SourceError::Cancelled`] and
+    /// removes the temp dir.
     #[tracing::instrument(skip_all, fields(archive = %path.display()))]
-    pub async fn from_archive(path: PathBuf) -> Result<Self> {
+    pub async fn from_archive(
+        path: PathBuf,
+        cancel: Arc<AtomicBool>,
+        on_progress: impl Fn(ExtractProgress) + Send + Sync + 'static,
+    ) -> Result<Self> {
         let started = std::time::Instant::now();
         let temp = tempfile::TempDir::new()?;
         let temp_path = temp.path().to_path_buf();
 
         tokio::task::spawn_blocking(move || {
-            extract_archive_images_preserve_paths(&path, &temp_path)
+            let extraction = Extraction::new(&cancel, &on_progress);
+            extract_archive_images(&path, &temp_path, &extraction)
         })
         .await??;
         tracing::info!(
@@ -262,29 +279,65 @@ fn plan_archive_images<R: Read + Seek>(
     Ok(images)
 }
 
+/// Cancellation and progress shared by the extraction workers.
+struct Extraction<'a> {
+    cancel: &'a AtomicBool,
+    on_progress: &'a (dyn Fn(ExtractProgress) + Sync),
+    done: AtomicU32,
+}
+
+impl<'a> Extraction<'a> {
+    fn new(cancel: &'a AtomicBool, on_progress: &'a (dyn Fn(ExtractProgress) + Sync)) -> Self {
+        Self {
+            cancel,
+            on_progress,
+            done: AtomicU32::new(0),
+        }
+    }
+
+    fn check_cancelled(&self) -> Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(SourceError::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Counts one extracted image out of `total`, reporting about every percent.
+    fn entry_done(&self, total: usize) {
+        let total = total as u32;
+        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        if done.is_multiple_of((total / 100).max(1)) || done == total {
+            (self.on_progress)(ExtractProgress { done, total });
+        }
+    }
+}
+
 /// Extracts the image entries of `path` below `dest_root`, decompressing in
 /// parallel.
-fn extract_archive_images_preserve_paths(path: &Path, dest_root: &Path) -> Result<()> {
-    extract_archive_images_with_limits(path, dest_root, &ArchiveLimits::default())
+fn extract_archive_images(path: &Path, dest_root: &Path, extraction: &Extraction) -> Result<()> {
+    extract_archive_images_with_limits(path, dest_root, &ArchiveLimits::default(), extraction)
 }
 
 fn extract_archive_images_with_limits(
     path: &Path,
     dest_root: &Path,
     limits: &ArchiveLimits,
+    extraction: &Extraction,
 ) -> Result<()> {
     // Opened once: planning and every worker read this same file, so replacing
     // the path afterwards cannot swap in an unvalidated archive.
     let file = Arc::new(File::open(path)?);
     let images = plan_archive_images(&mut open_archive(&file)?, limits)?;
-    extract_planned_images(&file, &images, dest_root)
+    extract_planned_images(&file, &images, dest_root, extraction)
 }
 
 fn extract_planned_images(
     file: &Arc<File>,
     images: &[ArchiveImage],
     dest_root: &Path,
+    extraction: &Extraction,
 ) -> Result<()> {
+    extraction.check_cancelled()?;
     let dirs: HashSet<&Path> = images
         .iter()
         .filter_map(|image| image.relative.parent())
@@ -302,7 +355,7 @@ fn extract_planned_images(
     pool.install(|| {
         images
             .par_chunks(chunk_len)
-            .try_for_each(|chunk| extract_chunk(file, dest_root, chunk))
+            .try_for_each(|chunk| extract_chunk(file, dest_root, chunk, images.len(), extraction))
     })
 }
 
@@ -310,9 +363,16 @@ fn open_archive(file: &Arc<File>) -> Result<zip::ZipArchive<PositionalFile>> {
     Ok(zip::ZipArchive::new(PositionalFile::new(file.clone())?)?)
 }
 
-fn extract_chunk(file: &Arc<File>, dest_root: &Path, images: &[ArchiveImage]) -> Result<()> {
+fn extract_chunk(
+    file: &Arc<File>,
+    dest_root: &Path,
+    images: &[ArchiveImage],
+    total: usize,
+    extraction: &Extraction,
+) -> Result<()> {
     let mut archive = open_archive(file)?;
     for image in images {
+        extraction.check_cancelled()?;
         let mut entry = archive
             .by_index(image.index)
             .map_err(|e| SourceError::archive(format!("Archive read error: {e}")))?;
@@ -329,6 +389,7 @@ fn extract_chunk(file: &Arc<File>, dest_root: &Path, images: &[ArchiveImage]) ->
         }
         let mut out = File::create(dest_root.join(&image.relative))?;
         copy_bounded(&mut entry, &mut out, image.size)?;
+        extraction.entry_done(total);
     }
     Ok(())
 }
@@ -469,13 +530,18 @@ mod tests {
         zip.finish().unwrap();
     }
 
+    fn extract_quietly(archive: &Path, dest: &Path) -> Result<()> {
+        let cancel = AtomicBool::new(false);
+        extract_archive_images(archive, dest, &Extraction::new(&cancel, &|_| {}))
+    }
+
     fn extracted(archive_entries: &[(&str, &[u8])]) -> Result<Vec<(String, Vec<u8>)>> {
         let work = tempfile::tempdir().unwrap();
         let archive = work.path().join("a.cbz");
         write_zip(&archive, archive_entries);
         let dest = work.path().join("out");
         std::fs::create_dir(&dest)?;
-        extract_archive_images_preserve_paths(&archive, &dest)?;
+        extract_quietly(&archive, &dest)?;
         let mut files: Vec<_> = discover_images(&dest)?
             .into_iter()
             .map(|image| {
@@ -527,13 +593,50 @@ mod tests {
     }
 
     #[test]
+    fn reports_progress_up_to_the_full_image_count() {
+        let work = tempfile::tempdir().unwrap();
+        let archive = work.path().join("a.cbz");
+        let names: Vec<String> = (0..250).map(|i| format!("ch/{i:03}.png")).collect();
+        let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+        write_zip(&archive, &entries);
+        let dest = work.path().join("out");
+        std::fs::create_dir(&dest).unwrap();
+
+        let reports = std::sync::Mutex::new(Vec::new());
+        let cancel = AtomicBool::new(false);
+        let on_progress = |p: ExtractProgress| reports.lock().unwrap().push(p);
+        extract_archive_images(&archive, &dest, &Extraction::new(&cancel, &on_progress)).unwrap();
+
+        let reports = reports.into_inner().unwrap();
+        assert!(reports.iter().all(|p| p.total == 250));
+        assert_eq!(reports.iter().map(|p| p.done).max(), Some(250));
+        assert_eq!(reports.len(), 125, "one report every second image");
+    }
+
+    #[test]
+    fn a_cancelled_extraction_stops_with_cancelled() {
+        let work = tempfile::tempdir().unwrap();
+        let archive = work.path().join("a.cbz");
+        write_zip(&archive, &[("a.png", b"x"), ("b.png", b"y")]);
+        let dest = work.path().join("out");
+        std::fs::create_dir(&dest).unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let err = extract_archive_images(&archive, &dest, &Extraction::new(&cancel, &|_| {}))
+            .unwrap_err();
+
+        assert!(matches!(err, SourceError::Cancelled), "{err}");
+        assert!(discover_images(&dest).unwrap().is_empty());
+    }
+
+    #[test]
     fn rejects_path_traversal_before_extracting_anything() {
         let work = tempfile::tempdir().unwrap();
         let archive = work.path().join("evil.cbz");
         write_zip(&archive, &[("ok/001.jpg", b"x"), ("../escape.jpg", b"y")]);
         let dest = work.path().join("out");
         std::fs::create_dir(&dest).unwrap();
-        let err = extract_archive_images_preserve_paths(&archive, &dest).unwrap_err();
+        let err = extract_quietly(&archive, &dest).unwrap_err();
         assert_eq!(
             err.to_string(),
             "Archive error: Archive contains an unsafe path: ../escape.jpg"
@@ -575,7 +678,7 @@ mod tests {
         zip.finish().unwrap();
         let dest = work.path().join("out");
         std::fs::create_dir(&dest).unwrap();
-        let err = extract_archive_images_preserve_paths(&archive, &dest).unwrap_err();
+        let err = extract_quietly(&archive, &dest).unwrap_err();
         assert_eq!(
             err.to_string(),
             "Archive error: Archive contains a symbolic link: link.jpg"
@@ -702,7 +805,13 @@ mod tests {
         write_zip(&archive, &[("b.jpg", b"replacement-longer")]);
         let dest = work.path().join("out");
         std::fs::create_dir(&dest).unwrap();
-        let err = extract_planned_images(&file, &images, &dest).unwrap_err();
+        let err = extract_planned_images(
+            &file,
+            &images,
+            &dest,
+            &Extraction::new(&AtomicBool::new(false), &|_| {}),
+        )
+        .unwrap_err();
         assert_eq!(
             err.to_string(),
             "Archive error: Archive changed during extraction: a.jpg"
