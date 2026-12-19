@@ -42,22 +42,9 @@ jobs:
             - name: Install system dependencies
               run: |
                   sudo apt-get update
-                  # webkit/appindicator/rsvg/patchelf: src-tauri is still a workspace member.
-                  # The rest is GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
-                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-                    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
+                  # GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
                     libfontconfig-dev libvulkan-dev libasound2-dev nasm cmake lld
-
-            - name: Set up pnpm
-              uses: pnpm/action-setup@v6
-              with:
-                  version: 11.13.1
-
-            - name: Set up Node
-              uses: actions/setup-node@v7
-              with:
-                  node-version: lts/*
-                  cache: 'pnpm'
 
             - name: Set up uv
               uses: astral-sh/setup-uv@v10.4.2
@@ -123,10 +110,8 @@ jobs:
               if: runner.os == 'Linux'
               run: |
                   sudo apt-get update
-                  # webkit/appindicator/rsvg/patchelf: src-tauri is still a workspace member.
-                  # The rest is GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
-                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-                    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
+                  # GPUI (X11/Wayland/Vulkan/fonts/audio) plus AVIF encoding (nasm, cmake) and lld.
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
                     libfontconfig-dev libvulkan-dev libasound2-dev nasm cmake lld libfuse2
 
             - name: Install system dependencies (macOS)

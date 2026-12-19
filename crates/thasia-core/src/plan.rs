@@ -1,10 +1,9 @@
-//! Shared conversion-plan types and helpers used by the Tauri backend.
+//! Shared conversion-plan types and helpers used by the runtime and the app.
 
 use crate::models::ParsedImage;
 
 /// How chapters/scan-volumes are grouped into output volumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "tauri", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum BundleMode {
     /// Group pages by detected volume number.

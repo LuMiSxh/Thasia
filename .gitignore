@@ -3,12 +3,6 @@
 /target
 .DS_Store
 
-# Node related
-/node_modules
-/dist
-/build
-.svelte-kit
-
 # Python related
 .venv
 __pycache__

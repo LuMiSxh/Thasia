@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 const MAX_PREVIEW_BYTES: u64 = 128 * 1024 * 1024;
-const PFP_BYTES: &[u8] = include_bytes!("../../../src/assets/pfp.avif");
+const PFP_BYTES: &[u8] = include_bytes!("../assets/pfp.avif");
 
 /// Width over height of `pfp.avif`.
 pub(crate) const PFP_ASPECT: f32 = 683.0 / 768.0;

@@ -35,6 +35,10 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The cover badge in the page editor is readable over thumbnails.
 - Typing a new page count into a volume's size field replaces the old value.
 
+### Removed
+
+- The Tauri + Svelte app, its JavaScript tooling and the `tauri` feature of the core crates.
+
 ## [0.6.1] - 2026-12-07
 
 ### Changed

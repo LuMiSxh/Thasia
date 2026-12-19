@@ -38,15 +38,6 @@ check-scripts:
     {{ uv }} actionlint .github/workflows/*.yml
     {{ uv }} pytest -q
 
-# Check the legacy Svelte frontend; drop with src/ when the Tauri app is removed.
-[group('Checks')]
-check-web:
-    pnpm install --frozen-lockfile
-    pnpm format:check
-    pnpm lint
-    pnpm check
-    pnpm build
-
 # Run Rust tests, optionally only those matching FILTER.
 [group('Checks')]
 test *filter:
@@ -54,7 +45,7 @@ test *filter:
 
 # Run everything the CI workflow runs.
 [group('Checks')]
-ci: check check-web
+ci: check
 
 # Build installers with cargo-packager; defaults to the formats of this OS.
 [group('Packaging')]

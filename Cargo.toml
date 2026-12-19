@@ -7,7 +7,6 @@ members = [
     "crates/thasia-source",
     "crates/thasia-runtime",
     "crates/thasia-app",
-    "src-tauri",
 ]
 resolver = "2"
 
@@ -43,7 +42,6 @@ webp = "0.3"
 avif-decode = { version = "1.0.2", default-features = false }
 epub-builder = "0.8"
 zip = "8.6"
-specta = { version = "=2.0.0-rc.24", features = ["derive"] }
 ordered-float = "5"
 url = "2"
 regex = "1"
