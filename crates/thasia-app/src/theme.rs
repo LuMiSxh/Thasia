@@ -149,14 +149,14 @@ pub(crate) fn halo_rgb(dark: bool) -> [u8; 3] {
 
 /// Anasthasia applies `font-anasthasia-mono` to badges, key caps and code; all
 /// other text falls through to the platform UI font.
-pub(crate) const MONO_FAMILY: &str = "JetBrains Mono";
+pub(crate) const MONO_FAMILY: &str = "Fira Code";
 
-/// Register the bundled JetBrains Mono faces (medium and bold, the weights the
+/// Register the bundled Fira Code faces (medium and bold, the weights the
 /// UI renders).
 pub(crate) fn load_fonts(cx: &mut App) {
     let faces: [&'static [u8]; 2] = [
-        include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
-        include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+        include_bytes!("../assets/fonts/FiraCode-Medium.ttf"),
+        include_bytes!("../assets/fonts/FiraCode-Bold.ttf"),
     ];
     if let Err(error) = cx
         .text_system()
