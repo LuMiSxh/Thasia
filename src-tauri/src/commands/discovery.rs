@@ -174,7 +174,7 @@ pub async fn suwayomi_check_update(state: State<'_, DiscoveryState>) -> CommandR
     let current = state.installer.installed_version().await;
     {
         let mut settings = state.settings.write().await;
-        settings.last_update_check = Some(now_string());
+        settings.last_update_check = Some(unix_seconds_string(SystemTime::now()));
         let out = settings.clone();
         drop(settings);
         state.persist_settings(&out).await?;
@@ -604,9 +604,8 @@ fn is_recoverable_exit(message: &str) -> bool {
         || message.contains("signal: 11")
 }
 
-fn now_string() -> String {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+fn unix_seconds_string(now: SystemTime) -> String {
+    now.duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_else(|_| "0".into())
 }

@@ -159,11 +159,13 @@ pub(crate) fn duration_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-fn package_generator(package: PackageSelection) -> Box<dyn Generator> {
+fn package_generator(package: PackageSelection) -> Generator {
     match package.output_format {
-        OutputFormat::Cbz => Box::new(CbzGenerator::new()),
-        OutputFormat::Epub => Box::new(EpubGenerator::new().with_direction(package.direction)),
-        OutputFormat::Raw => Box::new(RawGenerator::new()),
+        OutputFormat::Cbz => Generator::Cbz(CbzGenerator::new()),
+        OutputFormat::Epub => {
+            Generator::Epub(EpubGenerator::new().with_direction(package.direction))
+        }
+        OutputFormat::Raw => Generator::Raw(RawGenerator::new()),
     }
 }
 
