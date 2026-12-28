@@ -113,6 +113,8 @@ fn bind_keys(cx: &mut App) {
             SaveSettings,
             Some(ROOT_CONTEXT),
         ),
+        // Bound before the wizard's escape, which therefore wins on Convert.
+        KeyBinding::new("escape", DiscoverBack, Some(ROOT_CONTEXT)),
         KeyBinding::new("shift-right", WizardNext, Some(WIZARD_SHORTCUTS_CONTEXT)),
         KeyBinding::new("shift-left", WizardBack, Some(WIZARD_SHORTCUTS_CONTEXT)),
         KeyBinding::new("enter", WizardEnter, Some(WIZARD_SHORTCUTS_CONTEXT)),

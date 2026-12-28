@@ -1,15 +1,12 @@
-//! Discover catalog controller methods on `AppRoot`: sources, search, series and extensions.
+//! Discover search and series page controller methods on `AppRoot`.
 
 use crate::app::AppRoot;
 use crate::app::backend::settle;
 use crate::state::discover::{DiscoverTab, SearchRequest, resolve_selected_source};
 use gpui_kit::*;
-use std::path::Path;
-use thasia_runtime::discovery::ExistingChapters;
-use thasia_runtime::events::{DownloadEvent, RuntimeState};
+use thasia_runtime::events::RuntimeState;
 use thasia_runtime::settings::DiscoverPreferences;
 use thasia_source::suwayomi::SearchResult;
-use tokio::sync::mpsc;
 
 /// Which part of a result list a search request fills.
 #[derive(Clone, Copy)]
@@ -22,13 +19,20 @@ impl AppRoot {
     pub(crate) fn discover_set_tab(&mut self, tab: DiscoverTab, cx: &mut Context<Self>) {
         if self.discover.active_tab != tab {
             self.discover.active_tab = tab;
-            if tab == DiscoverTab::Catalog
-                && matches!(self.suwayomi, RuntimeState::Ready { .. })
-                && self.discover.sources.is_empty()
-            {
-                self.discover_load_sources(cx);
-            }
+            self.discover_load_tab(cx);
             cx.notify();
+        }
+    }
+
+    /// Fetch what the shown tab lists from a ready server.
+    pub(crate) fn discover_load_tab(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.suwayomi, RuntimeState::Ready { .. }) {
+            return;
+        }
+        match self.discover.active_tab {
+            DiscoverTab::Search => self.discover_load_sources(cx),
+            DiscoverTab::Extensions => self.discover_load_extensions(cx),
+            DiscoverTab::Server => {}
         }
     }
 
@@ -57,6 +61,7 @@ impl AppRoot {
                     let selected = resolve_selected_source(&filtered, &remembered);
                     if selected != this.discover.selected_source_id {
                         this.discover.selected_source_id = selected;
+                        this.discover.reset_results();
                         this.discover_remember_selection();
                     }
                     this.discover.sources = filtered;
@@ -66,11 +71,20 @@ impl AppRoot {
         );
     }
 
+    pub(crate) fn discover_pick_source(&mut self, id: String, cx: &mut Context<Self>) {
+        self.discover.selected_source_id = id;
+        self.discover.search_error = None;
+        self.discover.reset_results();
+        self.discover_remember_selection();
+        cx.notify();
+    }
+
     pub(crate) fn discover_search(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.discover.begin_search() else {
             cx.notify();
             return;
         };
+        self.discover_grid_scroll.set_offset(point(px(0.), px(0.)));
         self.discover_remember_selection();
         cx.notify();
         self.spawn_search_page(request, SearchPage::First, cx);
@@ -129,210 +143,61 @@ impl AppRoot {
         }
     }
 
-    /// Close the series drawer and hand focus back to where it came from.
-    pub(crate) fn discover_close_series(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.discover.reset_selection();
-        self.series_dialog.restore(window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn discover_close_extensions(
+    pub(crate) fn discover_open_series(
         &mut self,
+        result: SearchResult,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.discover.extensions_open = false;
-        self.extensions_dialog.restore(window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn discover_pick_series(&mut self, series: SearchResult, cx: &mut Context<Self>) {
-        let manga_id = series.id;
-        self.discover.selected_series = Some(series);
-        self.discover.chapters.clear();
-        self.discover.selected_chapter_ids.clear();
-        self.discover.loading_chapters = true;
-        self.discover.detail_error = None;
-        self.discover.download_error = None;
-        if !self.discover.downloading {
-            self.discover.download_progress = Default::default();
-        }
+        let manga_id = result.id;
+        self.discover.open_series(result);
+        // Escape is handled on the root, so it must hold the focus.
+        window.focus(&self.focus_handle, cx);
         cx.notify();
 
         let services = self.services.clone();
         self.spawn_backend(
-            async move { services.discovery().list_chapters(manga_id).await },
+            async move { services.discovery().open_series(manga_id).await },
             cx,
-            |this, res, _| {
-                this.discover.loading_chapters = false;
-                match settle(res) {
-                    Ok(chapters) => this.discover.chapters = chapters,
-                    Err(err) => this.discover.detail_error = Some(err),
-                }
-            },
+            move |this, res, _| this.discover.apply_series(manga_id, settle(res)),
         );
     }
 
-    pub(crate) fn discover_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(series) = self.discover.selected_series.clone() else {
+    /// Go back from the series page to the results.
+    pub(crate) fn discover_close_series(&mut self, cx: &mut Context<Self>) {
+        self.discover.series = None;
+        cx.notify();
+    }
+
+    /// Look again at which chapters of the open series are on disk.
+    pub(crate) fn discover_refresh_on_disk(&mut self, cx: &mut Context<Self>) {
+        let (Some(page), Some(series)) = (&self.discover.series, self.discover.loaded_series())
+        else {
             return;
         };
-        let chapters = self.discover.selected_chapters_sorted();
-        if chapters.is_empty() || self.discover.downloading {
-            return;
-        }
-        let convert_after = self.discover.convert_after;
-        let existing = if self.discover.redownload {
-            ExistingChapters::Redownload
-        } else {
-            ExistingChapters::Skip
-        };
-        self.discover.downloading = true;
-        self.discover.cancelling = false;
-        self.discover.download_error = None;
-        cx.notify();
-
+        let manga_id = page.result.id;
+        let title = series.manga.title.clone();
+        let chapters = series.chapters.clone();
         let services = self.services.clone();
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel::<DownloadEvent>();
-        let done = self.run_on_backend(async move {
-            services
-                .download_series(series.id, chapters, convert_after, existing, event_tx)
-                .await
-        });
-
-        cx.spawn_in(window, async move |this, cx| {
-            while let Some(ev) = event_rx.recv().await {
-                if this
-                    .update(cx, |this, cx| {
-                        this.discover.download_progress.apply(ev);
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            let res = settle(done.await);
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.discover.downloading = false;
-                this.discover.cancelling = false;
-                match res {
-                    Ok(()) if convert_after => {
-                        let title = series.title.clone();
-                        this.discover_close_series(window, cx);
-                        this.handoff_discovery_to_convert(title, window, cx);
-                    }
-                    Ok(()) => {}
-                    Err(_) if this.discover.download_progress.cancelled => {}
-                    Err(err) => this.discover.download_error = Some(err),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn discover_cancel_download(&mut self, cx: &mut Context<Self>) {
-        if !self.discover.downloading || self.discover.cancelling {
-            return;
-        }
-        self.discover.cancelling = true;
-        if let Err(err) = self.services.cancel_download() {
-            tracing::warn!(error = %err, "could not request download cancel");
-            self.discover.cancelling = false;
-            self.discover.download_error = Some(err.to_string());
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn discover_open_download_folder(&self, cx: &mut Context<Self>) {
-        if let Some(finished) = &self.discover.download_progress.finished {
-            cx.open_with_system(Path::new(&finished.dir));
-        }
-    }
-
-    /// Send the finished raw download through the convert wizard, as
-    /// "Continue to convert" does.
-    pub(crate) fn discover_convert_downloaded(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(series), Some(finished)) = (
-            self.discover.selected_series.clone(),
-            self.discover.download_progress.finished.clone(),
-        ) else {
-            return;
-        };
-        if let Err(err) = self.services.use_downloaded_as_source(finished.dir.into()) {
-            self.discover.download_error = Some(err.to_string());
-            cx.notify();
-            return;
-        }
-        self.discover_close_series(window, cx);
-        self.handoff_discovery_to_convert(series.title, window, cx);
-    }
-
-    // Extensions manager
-    pub(crate) fn discover_open_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.discover.extensions_open = true;
-        self.discover.extension_query.clear();
-        self.discover_ext_search_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.discover_load_extensions(cx);
-        cx.notify();
-    }
-
-    fn discover_load_extensions(&mut self, cx: &mut Context<Self>) {
-        self.discover.extensions_loading = true;
-        self.discover.extensions_error = None;
-        cx.notify();
-
-        let services = self.services.clone();
-        self.spawn_backend(
-            async move { services.discovery().list_available_extensions().await },
-            cx,
-            |this, res, _| {
-                this.discover.extensions_loading = false;
-                match settle(res) {
-                    Ok(list) => this.discover.extensions = list,
-                    Err(err) => this.discover.extensions_error = Some(err),
-                }
-            },
-        );
-    }
-
-    pub(crate) fn discover_toggle_extension(
-        &mut self,
-        pkg_name: String,
-        installed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.discover.extensions_busy_pkg.is_some() {
-            return;
-        }
-        self.discover.extensions_busy_pkg = Some(pkg_name.clone());
-        self.discover.extension_row_error = None;
-        cx.notify();
-
-        let services = self.services.clone();
-        let failed_pkg = pkg_name.clone();
         self.spawn_backend(
             async move {
-                if installed {
-                    services.discovery().uninstall_extension(&pkg_name).await
-                } else {
-                    services.discovery().install_extension(&pkg_name).await
-                }
+                services
+                    .discovery()
+                    .chapters_on_disk(&title, &chapters)
+                    .await
             },
             cx,
-            |this, res, cx| {
-                this.discover.extensions_busy_pkg = None;
-                if let Err(err) = settle(res) {
-                    this.discover.extension_row_error = Some((failed_pkg, err));
+            move |this, res, _| {
+                let same = this
+                    .discover
+                    .series
+                    .as_ref()
+                    .is_some_and(|p| p.result.id == manga_id);
+                if let (true, Ok(on_disk), Some(series)) =
+                    (same, res, this.discover.loaded_series_mut())
+                {
+                    series.on_disk = on_disk;
                 }
-                this.discover_load_extensions(cx);
-                this.discover_load_sources(cx);
             },
         );
     }

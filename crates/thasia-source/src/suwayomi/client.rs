@@ -5,6 +5,7 @@ use crate::transaction;
 use crate::{Result, SourceError};
 use futures_util::StreamExt;
 use regex::Regex;
+use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -16,6 +17,7 @@ use tracing::warn;
 
 const MAX_CHAPTER_PAGES: usize = 20_000;
 const MAX_PAGE_BYTES: usize = 128 * 1024 * 1024;
+const NO_PAGES: &str = "This chapter has no pages. It may be hosted on an external site.";
 
 #[derive(Clone)]
 pub struct SuwayomiClient {
@@ -151,7 +153,6 @@ impl SuwayomiClient {
                     id: item.id,
                     title: item.title,
                     thumbnail_url: self.absolute_url(item.thumbnail_url),
-                    initialized: true,
                 })
                 .collect(),
             has_next_page: payload.has_next_page,
@@ -257,9 +258,7 @@ impl SuwayomiClient {
         let resp: FetchChapterPagesResponse = self.query(mutation, Some(vars)).await?;
         let pages = resp.fetch_chapter_pages.pages;
         if pages.is_empty() {
-            return Err(SourceError::suwayomi(format!(
-                "No pages returned for chapter ID {chapter_id}"
-            )));
+            return Err(SourceError::suwayomi(NO_PAGES));
         }
         if pages.len() > MAX_CHAPTER_PAGES {
             return Err(SourceError::suwayomi(format!(
@@ -314,7 +313,7 @@ impl SuwayomiClient {
         let url = self
             .absolute_url(Some(page_url.to_string()))
             .unwrap_or_else(|| page_url.to_string());
-        let response = self.http.get(url).send().await?;
+        let response = self.http.get(url).send().await.map_err(request_error)?;
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -331,11 +330,16 @@ impl SuwayomiClient {
                 MAX_PAGE_BYTES / 1024 / 1024
             )));
         }
-        let response = error_for_status_with_body(response).await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            tracing::debug!(%status, body = body.trim(), "page request failed");
+            return Err(status_failure(status, &body));
+        }
         let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
+            let chunk = chunk.map_err(request_error)?;
             if bytes.len().saturating_add(chunk.len()) > MAX_PAGE_BYTES {
                 return Err(SourceError::suwayomi(format!(
                     "Page {} exceeded the {} MiB limit",
@@ -375,28 +379,23 @@ impl SuwayomiClient {
             "variables": variables.unwrap_or(serde_json::json!({}))
         });
 
-        let response = self.http.post(&self.graphql_url).json(&body).send().await?;
+        let response = self
+            .http
+            .post(&self.graphql_url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(request_error)?;
 
         let status = response.status();
-        let text = response.text().await?;
+        let text = response.text().await.map_err(request_error)?;
 
         if !status.is_success() {
-            return Err(SourceError::suwayomi(format!(
-                "GraphQL error ({status}): {text}"
-            )));
+            tracing::debug!(%status, body = text.trim(), "GraphQL request failed");
+            return Err(status_failure(status, &text));
         }
 
-        let gql_resp: GqlResponse<T> = serde_json::from_str(&text)?;
-
-        if let Some(errors) = gql_resp.errors
-            && !errors.is_empty()
-        {
-            return Err(SourceError::suwayomi(format!("GraphQL errors: {errors:?}")));
-        }
-
-        gql_resp.data.ok_or_else(|| {
-            SourceError::suwayomi("GraphQL response contained no data and no errors")
-        })
+        parse_graphql(&text)
     }
 
     fn absolute_url(&self, url: Option<String>) -> Option<String> {
@@ -413,9 +412,14 @@ impl SuwayomiClient {
 }
 
 #[derive(Deserialize)]
-struct GqlResponse<T> {
-    data: Option<T>,
-    errors: Option<Vec<serde_json::Value>>,
+struct GqlResponse {
+    data: Option<serde_json::Value>,
+    errors: Option<Vec<GqlError>>,
+}
+
+#[derive(Deserialize)]
+struct GqlError {
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -621,25 +625,134 @@ fn matches_image_signature(bytes: &[u8], extension: &str) -> bool {
     }
 }
 
-async fn error_for_status_with_body(response: reqwest::Response) -> Result<reqwest::Response> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
+/// A failed field is reported as `null` data next to `errors`, so the errors are
+/// read before `data` is given its type.
+fn parse_graphql<T: DeserializeOwned>(text: &str) -> Result<T> {
+    let response: GqlResponse = serde_json::from_str(text)?;
+    if let Some(error) = response.errors.iter().flatten().next() {
+        tracing::debug!(message = %error.message, "GraphQL error");
+        return Err(graphql_failure(&error.message));
     }
+    let data = response
+        .data
+        .ok_or_else(|| SourceError::suwayomi("GraphQL response contained no data and no errors"))?;
+    Ok(serde_json::from_value(data)?)
+}
 
-    let url = response.url().clone();
-    let body = response.text().await.unwrap_or_default();
-    let message = if body.trim().is_empty() {
-        format!("HTTP status {status} for url ({url})")
+/// Classifies a GraphQL error message, whose first line says what happened and
+/// whose remaining lines are a Java stack trace.
+fn graphql_failure(message: &str) -> SourceError {
+    let line = message.lines().next().unwrap_or_default().trim();
+    let line = line
+        .strip_prefix("Exception while fetching data (")
+        .and_then(|rest| rest.split_once(") : "))
+        .map_or(line, |(_, reason)| reason);
+    if let Some(status) = upstream_status(line) {
+        return status_failure(status, "");
+    }
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("timeout") || lower.contains("timed out") {
+        SourceError::Unavailable("The source took too long to respond.".into())
+    } else if lower.starts_with("collection is empty") {
+        SourceError::suwayomi(NO_PAGES)
+    } else if line.is_empty() {
+        SourceError::suwayomi("The source reported an unknown error.")
     } else {
-        format!("HTTP status {status} for url ({url}): {}", body.trim())
-    };
-    Err(SourceError::suwayomi(message))
+        SourceError::suwayomi(line)
+    }
+}
+
+/// The status in Suwayomi's `HTTP error <code>` report of a source request.
+fn upstream_status(text: &str) -> Option<StatusCode> {
+    let (_, rest) = text.split_once("HTTP error ")?;
+    StatusCode::from_bytes(rest.get(..3)?.as_bytes()).ok()
+}
+
+fn status_failure(status: StatusCode, body: &str) -> SourceError {
+    let status = upstream_status(body).unwrap_or(status);
+    let code = status.as_u16();
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => SourceError::RateLimited,
+        StatusCode::FORBIDDEN => {
+            SourceError::suwayomi("The source blocked the request (HTTP 403).")
+        }
+        status if status.is_server_error() => SourceError::Unavailable(format!(
+            "The source is having trouble (HTTP {code}). Try again later."
+        )),
+        _ => SourceError::suwayomi(format!("The source answered with HTTP {code}.")),
+    }
+}
+
+fn request_error(error: reqwest::Error) -> SourceError {
+    tracing::debug!(?error, "request failed");
+    if error.is_connect() {
+        SourceError::ServerUnreachable
+    } else if error.is_timeout() {
+        SourceError::Unavailable("The request timed out.".into())
+    } else {
+        SourceError::Unavailable("The connection was interrupted.".into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{image_extension, matches_image_signature, parse_volume_from_name};
+    use super::{
+        FetchChapterPagesResponse, image_extension, matches_image_signature, parse_graphql,
+        parse_volume_from_name, status_failure,
+    };
+    use crate::SourceError;
+    use reqwest::StatusCode;
+
+    fn page_list_error(message: &str) -> SourceError {
+        let payload = serde_json::json!({
+            "data": { "fetchChapterPages": null },
+            "errors": [{ "message": message }],
+        });
+        parse_graphql::<FetchChapterPagesResponse>(&payload.to_string())
+            .err()
+            .expect("payload carries an error")
+    }
+
+    #[test]
+    fn a_rate_limited_page_list_is_its_own_error() {
+        let error = page_list_error(
+            "Exception while fetching data (/fetchChapterPages) : HTTP error 429\r\n\r\neu.kanade.tachiyomi.network.HttpException: HTTP error 429\n\tat keiyoushi.b.v.a(...)",
+        );
+        assert!(matches!(error, SourceError::RateLimited), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "The source is limiting requests. Wait a few minutes and try again."
+        );
+    }
+
+    #[test]
+    fn graphql_errors_are_one_line_without_prefix_or_stack_trace() {
+        let error = page_list_error(
+            "Exception while fetching data (/fetchChapterPages) : Manga not found\r\n\r\njava.lang.Exception\n\tat a.b(...)",
+        );
+        assert_eq!(error.to_string(), "Manga not found");
+        let empty = page_list_error(
+            "Exception while fetching data (/fetchChapterPages) : Collection is empty.\r\n\r\njava.util.NoSuchElementException",
+        );
+        assert_eq!(
+            empty.to_string(),
+            "This chapter has no pages. It may be hosted on an external site."
+        );
+    }
+
+    #[test]
+    fn page_request_statuses_are_classified() {
+        let limited = status_failure(StatusCode::TOO_MANY_REQUESTS, "");
+        assert!(matches!(limited, SourceError::RateLimited));
+        let wrapped = status_failure(StatusCode::INTERNAL_SERVER_ERROR, "HTTP error 429");
+        assert!(matches!(wrapped, SourceError::RateLimited));
+        let down = status_failure(StatusCode::BAD_GATEWAY, "");
+        assert!(matches!(down, SourceError::Unavailable(_)));
+        assert_eq!(
+            status_failure(StatusCode::FORBIDDEN, "").to_string(),
+            "The source blocked the request (HTTP 403)."
+        );
+    }
 
     #[test]
     fn parse_volume_from_name_cases() {

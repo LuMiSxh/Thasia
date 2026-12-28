@@ -83,10 +83,17 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
+            // On macOS quitting exits the process without returning from `run`,
+            // so Suwayomi has to be stopped here. The wait blocks on purpose:
+            // GPUI abandons pending quit futures after 200 ms.
+            let quit_backend = backend.clone();
+            cx.on_app_quit(move |_| {
+                let services = services.clone();
+                let backend = quit_backend.clone();
+                async move { backend.block_on(services.discovery().shutdown()) }
+            })
+            .detach();
             app::launch(cx, app_services, backend, prefs, prefs_path);
         });
-
-    // Stop the health monitor and Suwayomi process before the process exits.
-    runtime.block_on(async { services.discovery().shutdown().await });
     drop(instance);
 }

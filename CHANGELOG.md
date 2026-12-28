@@ -7,9 +7,28 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
 ### Added
 
 - An update notice on the home screen and in Settings when a newer release is published on GitHub, with a link to the release page. A setting turns the startup check off.
+- Discover has a full-width series page with a scrollable chapter list, a scanlator group filter, **Select missing**, and markers for chapters already on disk.
+- Extension search tolerates abbreviations and typos.
+- **Retry failed** downloads only the chapters that did not arrive.
+
+### Changed
+
+- Discover is split into Search, Extensions and Server tabs. Search results no longer share the page with the chapter list.
+- When a source limits requests, a chapter download pauses, shows when it continues, and resumes by itself.
+
+### Fixed
+
+- One failed chapter no longer stops the whole download. The remaining chapters are fetched and each failed one is listed with its reason.
+- Download errors state the cause, such as a source limit, instead of a JSON parsing error.
+- Chapters of a series could not be scrolled to when the cover was tall.
+- Quitting Thasia on macOS left Suwayomi-Server running, and the next start then failed with a timeout.
+- Chapters without a volume number are no longer put into volume 1. Downloads store them as `Chapter 153` instead of `001-153`, and the convert wizard groups them into a volume after the last known one. Folders from older versions still count as downloaded, and are renamed when their chapters are selected for download again.
+- Chapters that loaded late could replace those of a series opened afterwards.
 
 ## [0.7.0] - 2026-12-19
 

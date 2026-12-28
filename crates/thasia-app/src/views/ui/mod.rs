@@ -39,7 +39,7 @@ mod text;
 
 pub(crate) use badge::{Badge, BadgeTone, RuntimeBadge};
 pub(crate) use button::{Button, ButtonVariant, IconButton};
-pub(crate) use dialog::{Dialog, DialogFocus, DialogPlacement, bind_keys as bind_dialog_keys};
+pub(crate) use dialog::{Dialog, DialogFocus, bind_keys as bind_dialog_keys};
 pub(crate) use feedback::{Alert, EmptyState, ProgressBar};
 pub(crate) use input::{InputField, SegmentedControl, Toggle};
 pub(crate) use keys::{KeyHintBar, Keycap};

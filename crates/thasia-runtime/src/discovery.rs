@@ -1,10 +1,8 @@
+use crate::chapter_batch::download_chapters;
 use crate::error::{AppError, AppResult};
-use crate::events::{
-    ChapterDownloadEvent, ChapterDownloadPhase, DownloadCompleteEvent, DownloadEvent,
-    DownloadOutcome, DownloadStartEvent,
-};
+use crate::events::{DownloadCompleteEvent, DownloadEvent, DownloadOutcome, DownloadStartEvent};
 use crate::state::{ConvState, DiscoverySettings, DiscoveryState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -13,11 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thasia_core::sanitize_filename_component;
 use thasia_source::LocalSource;
 use thasia_source::suwayomi::{
-    ChapterMeta, ExtensionInfo, InstallProgress, InstalledInfo, RuntimeState, SearchPage,
-    SourceInfo, SuwayomiClient, UpdateInfo,
+    ChapterMeta, ExtensionInfo, InstallProgress, InstalledInfo, MangaDetail, RuntimeState,
+    SearchPage, SourceInfo, SuwayomiClient, UpdateInfo,
 };
-use tokio::sync::{Semaphore, mpsc};
-use tokio::task::JoinSet;
+use tokio::sync::mpsc;
 use tokio::time::{Duration, sleep};
 
 impl DiscoveryState {
@@ -237,9 +234,42 @@ impl DiscoveryState {
         Ok(client(self).await?.search(source_id, query, page).await?)
     }
 
+    /// Details, chapters (ascending by number) and local state of one series.
     #[tracing::instrument(level = "debug", skip(self), err(level = tracing::Level::WARN))]
-    pub async fn list_chapters(&self, manga_id: i64) -> AppResult<Vec<ChapterMeta>> {
-        Ok(client(self).await?.chapters(manga_id).await?)
+    pub async fn open_series(&self, manga_id: i64) -> AppResult<SeriesDetail> {
+        let client = client(self).await?;
+        let manga = client.manga(manga_id).await?;
+        let mut chapters = client.chapters(manga_id).await?;
+        chapters.sort_by(|a, b| a.chapter_number.total_cmp(&b.chapter_number));
+        fill_volumes_from_other_releases(&mut chapters);
+        let on_disk = self.chapters_on_disk(&manga.title, &chapters).await;
+        Ok(SeriesDetail {
+            manga,
+            chapters,
+            on_disk,
+        })
+    }
+
+    /// Ids of the `chapters` whose folder in the series folder of `title` is populated.
+    pub async fn chapters_on_disk(&self, title: &str, chapters: &[ChapterMeta]) -> HashSet<i64> {
+        let series_dir = self.download_root().await.join(sanitize_file_name(title));
+        let mut on_disk = HashSet::new();
+        for chapter in chapters {
+            if chapter_on_disk(&series_dir, chapter).await {
+                on_disk.insert(chapter.id);
+            }
+        }
+        on_disk
+    }
+
+    /// Folder that receives one subfolder per downloaded series: the configured
+    /// one, or `manga-downloads` in the Suwayomi data directory.
+    pub async fn download_root(&self) -> PathBuf {
+        let configured = self.settings.read().await.download_dir.clone();
+        configured.map_or_else(
+            || self.installer.data_dir().join("manga-downloads"),
+            PathBuf::from,
+        )
     }
 
     /// Refresh the installed version and auto-start Suwayomi when configured to.
@@ -388,6 +418,15 @@ fn validate_extension_stores(stores: Vec<String>) -> AppResult<Vec<String>> {
     Ok(normalized)
 }
 
+/// Everything the series page shows.
+#[derive(Debug, Clone)]
+pub struct SeriesDetail {
+    pub manga: MangaDetail,
+    pub chapters: Vec<ChapterMeta>,
+    /// Ids of the chapters already downloaded to the series folder.
+    pub on_disk: HashSet<i64>,
+}
+
 /// What to do with a selected chapter whose folder already exists on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExistingChapters {
@@ -405,6 +444,13 @@ pub(crate) async fn download_series(
     existing: ExistingChapters,
     events: mpsc::UnboundedSender<DownloadEvent>,
 ) -> AppResult<()> {
+    // Cleared before the first request, so a cancel during it is kept.
+    let cancel = {
+        let state = conv.read()?;
+        state.download_cancel.clone()
+    };
+    cancel.store(false, Ordering::SeqCst);
+
     if chapters.is_empty() {
         return Err(AppError::Message {
             message: "Select at least one chapter to download.".to_string(),
@@ -422,28 +468,12 @@ pub(crate) async fn download_series(
 
     let client = client(discovery).await?;
     let manga = client.manga(manga_id).await?;
-    let cancel = {
-        let state = conv.read()?;
-        state.download_cancel.clone()
-    };
-    cancel.store(false, Ordering::SeqCst);
+    let manga_dir = discovery
+        .download_root()
+        .await
+        .join(sanitize_file_name(&manga.title));
 
-    // Resolve the manga output directory.
-    // If the user hasn't configured a download dir, fall back to
-    // <suwayomi-data>/manga-downloads so the files are stable and findable.
-    let configured_download_dir = {
-        let settings = discovery.settings.read().await;
-        settings.download_dir.clone()
-    };
-    let manga_dir = if let Some(dir) = configured_download_dir {
-        PathBuf::from(dir).join(sanitize_file_name(&manga.title))
-    } else {
-        discovery
-            .installer
-            .data_dir()
-            .join("manga-downloads")
-            .join(sanitize_file_name(&manga.title))
-    };
+    rename_folders_of_older_versions(&chapters, &manga_dir).await?;
 
     let selected = chapters.len();
     let chapters = match existing {
@@ -460,19 +490,22 @@ pub(crate) async fn download_series(
         skipped_chapters,
     }));
 
-    // Download raw chapter pages into a Hakuneko-style directory:
-    //   <manga_dir>/<vol:03>-<chapter>/<001.ext>, <002.ext>, …
-    //
-    // This layout is already understood by the parser's HAKUNEKO_RE rule, so
-    // the existing scan→parse→encode pipeline works without modification.
-    download_chapter_pages(client.clone(), &chapters, cancel, &events, &manga_dir).await?;
+    // Each chapter gets `<manga_dir>/<chapter_dir_name>/<001.ext>, <002.ext>, …`,
+    // a layout the parser's classifier reads without further hints.
+    let failed = download_chapters(&chapters, &manga_dir, &cancel, &events, |id, dir| {
+        let client = client.clone();
+        async move { client.download_chapter_pages(id, &dir).await }
+    })
+    .await?;
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis() as u64,
+        failed = failed.len(),
         dir = %manga_dir.display(),
         "download finished"
     );
 
-    if convert_after {
+    // An incomplete series is left for the user to retry or convert as it is.
+    if convert_after && failed.is_empty() {
         // The UI then calls scan_current_source() to proceed through the wizard.
         adopt_as_source(conv, manga_dir.clone())?;
     }
@@ -481,6 +514,7 @@ pub(crate) async fn download_series(
         outcome: DownloadOutcome::Finished {
             output_dir: manga_dir.to_string_lossy().to_string(),
             skipped_chapters,
+            failed,
         },
     }));
     Ok(())
@@ -502,11 +536,57 @@ fn reject_duplicate_chapters(chapters: &[ChapterMeta]) -> AppResult<()> {
         if !seen.insert(chapter_dir_name(chapter)) {
             return Err(AppError::Message {
                 message: format!(
-                    "Multiple selected chapters map to volume {} chapter {}. Select one release for that chapter.",
-                    chapter.volume_number.unwrap_or(1).max(1),
-                    chapter.chapter_number
+                    "Several selected releases are the same chapter ({}). Select one release for that chapter.",
+                    chapter_label(chapter)
                 ),
             });
+        }
+    }
+    Ok(())
+}
+
+/// Gives a chapter without a volume the volume that the other releases of its
+/// number agree on, so that all releases of one chapter share a folder.
+fn fill_volumes_from_other_releases(chapters: &mut [ChapterMeta]) {
+    let mut volumes: HashMap<String, HashSet<u32>> = HashMap::new();
+    for chapter in chapters.iter() {
+        if let Some(volume) = chapter.volume_number {
+            volumes
+                .entry(format_chapter_number(chapter.chapter_number))
+                .or_default()
+                .insert(volume);
+        }
+    }
+    for chapter in chapters.iter_mut().filter(|c| c.volume_number.is_none()) {
+        let known = volumes.get(&format_chapter_number(chapter.chapter_number));
+        if let Some(known) = known.filter(|known| known.len() == 1) {
+            chapter.volume_number = known.iter().next().copied();
+        }
+    }
+}
+
+/// Folder that Thasia 0.7.0 and older used for a chapter without a volume,
+/// which it filed under volume 1.
+fn older_dir_name(chapter: &ChapterMeta) -> Option<String> {
+    chapter
+        .volume_number
+        .is_none()
+        .then(|| hakuneko_dir_name(1, chapter.chapter_number))
+}
+
+/// Moves folders of older versions to their current name. Otherwise a repeated
+/// download would leave the chapter in the series folder twice.
+async fn rename_folders_of_older_versions(
+    chapters: &[ChapterMeta],
+    manga_dir: &std::path::Path,
+) -> AppResult<()> {
+    for chapter in chapters {
+        let Some(older) = older_dir_name(chapter).map(|name| manga_dir.join(name)) else {
+            continue;
+        };
+        let current = manga_dir.join(chapter_dir_name(chapter));
+        if is_populated(&older).await && !tokio::fs::try_exists(&current).await? {
+            tokio::fs::rename(&older, &current).await?;
         }
     }
     Ok(())
@@ -520,7 +600,7 @@ async fn chapters_missing_on_disk(
 ) -> Vec<ChapterMeta> {
     let mut missing = Vec::with_capacity(chapters.len());
     for chapter in chapters {
-        if chapter_on_disk(&manga_dir.join(chapter_dir_name(&chapter))).await {
+        if chapter_on_disk(manga_dir, &chapter).await {
             tracing::debug!(chapter_id = chapter.id, "chapter already on disk, skipping");
         } else {
             missing.push(chapter);
@@ -529,7 +609,17 @@ async fn chapters_missing_on_disk(
     missing
 }
 
-async fn chapter_on_disk(dir: &std::path::Path) -> bool {
+async fn chapter_on_disk(series_dir: &std::path::Path, chapter: &ChapterMeta) -> bool {
+    if is_populated(&series_dir.join(chapter_dir_name(chapter))).await {
+        return true;
+    }
+    match older_dir_name(chapter) {
+        Some(older) => is_populated(&series_dir.join(older)).await,
+        None => false,
+    }
+}
+
+async fn is_populated(dir: &std::path::Path) -> bool {
     match tokio::fs::read_dir(dir).await {
         Ok(mut entries) => matches!(entries.next_entry().await, Ok(Some(_))),
         Err(_) => false,
@@ -557,87 +647,6 @@ async fn client(state: &DiscoveryState) -> AppResult<Arc<SuwayomiClient>> {
     }
 }
 
-async fn download_chapter_pages(
-    client: Arc<SuwayomiClient>,
-    chapters: &[ChapterMeta],
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-    events: &mpsc::UnboundedSender<DownloadEvent>,
-    destination: &std::path::Path,
-) -> AppResult<()> {
-    let total = chapters.len() as u32;
-    let semaphore = Arc::new(Semaphore::new(4));
-    let mut tasks = JoinSet::new();
-
-    for (index, chapter) in chapters.iter().cloned().enumerate() {
-        let client = client.clone();
-        let semaphore = semaphore.clone();
-        let chapter_dest = destination.join(chapter_dir_name(&chapter));
-        tasks.spawn(async move {
-            let _permit = semaphore.acquire_owned().await?;
-            client
-                .download_chapter_pages(chapter.id, &chapter_dest)
-                .await?;
-            Ok::<_, AppError>((index, chapter.id))
-        });
-    }
-
-    let mut completed = 0_u32;
-    let mut tick = 0_u32;
-    let mut interval = tokio::time::interval(Duration::from_secs(1));
-    while completed < total {
-        tokio::select! {
-            _ = interval.tick() => {
-                tick = tick.saturating_add(1);
-                if cancel.load(Ordering::SeqCst) {
-                    tasks.abort_all();
-                    let _ = events.send(DownloadEvent::Complete(DownloadCompleteEvent {
-                        outcome: DownloadOutcome::Cancelled,
-                    }));
-                    return Err(AppError::Cancelled);
-                }
-                let _ = events.send(DownloadEvent::Chapter(ChapterDownloadEvent {
-                    current_chapter: format!("Downloading chapters… {tick}s"),
-                    current: completed,
-                    total,
-                    phase: ChapterDownloadPhase::Downloading,
-                    tick,
-                }));
-            }
-            result = tasks.join_next() => {
-                let Some(result) = result else { break };
-                if cancel.load(Ordering::SeqCst) {
-                    tasks.abort_all();
-                    let _ = events.send(DownloadEvent::Complete(DownloadCompleteEvent {
-                        outcome: DownloadOutcome::Cancelled,
-                    }));
-                    return Err(AppError::Cancelled);
-                }
-
-                let (index, chapter_id) = result??;
-                completed += 1;
-                tracing::debug!(chapter_id, completed, total, "chapter downloaded");
-                let _ = events.send(DownloadEvent::Chapter(ChapterDownloadEvent {
-                    current_chapter: chapter_label(&chapters[index]),
-                    current: completed,
-                    total,
-                    phase: ChapterDownloadPhase::Complete,
-                    tick,
-                }));
-            }
-        }
-    }
-
-    if completed == total {
-        Ok(())
-    } else {
-        Err(AppError::Message {
-            message: format!(
-                "Download stopped before all chapters completed ({completed}/{total})."
-            ),
-        })
-    }
-}
-
 fn is_recoverable_exit(message: &str) -> bool {
     message.contains("exited unexpectedly")
         || message.contains("SIGABRT")
@@ -651,18 +660,19 @@ fn unix_seconds_string(now: SystemTime) -> String {
         .map_or_else(|_| "0".into(), |d| d.as_secs().to_string())
 }
 
-/// Hakuneko-style folder name of a chapter within its series folder. Two
-/// chapters with the same name would overwrite each other.
+/// Folder name of a chapter within its series folder: Hakuneko-style, or
+/// `Chapter 12` when the source names no volume, so that a scan can tell the
+/// two apart. Two chapters with the same name would overwrite each other.
 pub fn chapter_dir_name(chapter: &ChapterMeta) -> String {
-    hakuneko_dir_name(
-        chapter.volume_number.unwrap_or(1).max(1),
-        chapter.chapter_number,
-    )
+    match chapter.volume_number {
+        Some(volume) => hakuneko_dir_name(volume.max(1), chapter.chapter_number),
+        None => format!("Chapter {}", format_chapter_number(chapter.chapter_number)),
+    }
 }
 
 /// Progress label such as `Chapter 12 · Title`. A name that already carries
 /// the chapter number is used as is.
-fn chapter_label(chapter: &ChapterMeta) -> String {
+pub(crate) fn chapter_label(chapter: &ChapterMeta) -> String {
     let number = format_chapter_number(chapter.chapter_number);
     let name = chapter.name.trim();
     if name.is_empty() {
@@ -700,8 +710,9 @@ fn sanitize_file_name(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        chapter_label, chapters_missing_on_disk, hakuneko_dir_name, reject_duplicate_chapters,
-        unix_seconds_string, validate_extension_stores,
+        chapter_dir_name, chapter_label, chapters_missing_on_disk,
+        fill_volumes_from_other_releases, hakuneko_dir_name, reject_duplicate_chapters,
+        rename_folders_of_older_versions, unix_seconds_string, validate_extension_stores,
     };
     use std::time::{Duration, UNIX_EPOCH};
     use thasia_source::suwayomi::ChapterMeta;
@@ -732,9 +743,12 @@ mod tests {
 
     #[test]
     fn duplicate_numbers_are_rejected_before_any_download() {
-        let same_number = [chapter(1, "a", 3.0, None), chapter(2, "b", 3.0, Some(1))];
+        let same_number = [chapter(1, "a", 3.0, Some(1)), chapter(2, "b", 3.0, Some(1))];
         let error = reject_duplicate_chapters(&same_number).unwrap_err();
-        assert!(error.to_string().contains("volume 1 chapter 3"));
+        assert_eq!(
+            error.to_string(),
+            "Several selected releases are the same chapter (Chapter 3 · b). Select one release for that chapter."
+        );
         let distinct = [chapter(1, "a", 3.0, None), chapter(2, "b", 3.0, Some(2))];
         assert!(reject_duplicate_chapters(&distinct).is_ok());
     }
@@ -742,17 +756,74 @@ mod tests {
     #[tokio::test]
     async fn only_chapters_without_a_populated_folder_are_queued() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("001-1")).unwrap();
-        std::fs::write(dir.path().join("001-1/001.jpg"), b"x").unwrap();
+        for populated in ["001-1", "Chapter 4", "001-5"] {
+            std::fs::create_dir_all(dir.path().join(populated)).unwrap();
+            std::fs::write(dir.path().join(populated).join("001.jpg"), b"x").unwrap();
+        }
         std::fs::create_dir_all(dir.path().join("001-2")).unwrap();
 
         let chapters = vec![
-            chapter(1, "one", 1.0, None),
-            chapter(2, "two", 2.0, None),
-            chapter(3, "three", 3.0, None),
+            chapter(1, "one", 1.0, Some(1)),
+            chapter(2, "two", 2.0, Some(1)),
+            chapter(3, "three", 3.0, Some(1)),
+            chapter(4, "no volume", 4.0, None),
+            chapter(5, "no volume, stored by 0.7.0", 5.0, None),
+            chapter(6, "same number, other volume", 5.0, Some(2)),
         ];
         let missing = chapters_missing_on_disk(chapters, dir.path()).await;
-        assert_eq!(missing.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(missing.iter().map(|c| c.id).collect::<Vec<_>>(), [2, 3, 6]);
+    }
+
+    #[tokio::test]
+    async fn folders_of_older_versions_move_to_the_current_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["001-1", "001-153"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("001.jpg"), b"x").unwrap();
+        }
+        let chapters = [
+            chapter(1, "one", 1.0, Some(1)),
+            chapter(2, "no volume", 153.0, None),
+        ];
+        rename_folders_of_older_versions(&chapters, dir.path())
+            .await
+            .unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["001-1", "Chapter 153"]);
+        assert!(dir.path().join("Chapter 153/001.jpg").is_file());
+    }
+
+    #[test]
+    fn a_missing_volume_is_taken_from_other_releases_that_agree() {
+        let mut chapters = [
+            chapter(1, "a", 30.0, Some(4)),
+            chapter(2, "b", 30.0, None),
+            chapter(3, "restarts per volume", 1.0, Some(1)),
+            chapter(4, "restarts per volume", 1.0, Some(2)),
+            chapter(5, "c", 1.0, None),
+            chapter(6, "d", 153.0, None),
+        ];
+        fill_volumes_from_other_releases(&mut chapters);
+        assert_eq!(
+            chapters.map(|c| c.volume_number),
+            [Some(4), Some(4), Some(1), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn a_chapter_without_a_volume_is_not_filed_under_volume_one() {
+        assert_eq!(
+            chapter_dir_name(&chapter(1, "a", 152.5, Some(4))),
+            "004-152.5"
+        );
+        assert_eq!(
+            chapter_dir_name(&chapter(2, "b", 153.5, None)),
+            "Chapter 153.5"
+        );
     }
 
     #[test]

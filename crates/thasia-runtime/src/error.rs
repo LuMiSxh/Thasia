@@ -109,6 +109,9 @@ impl From<SourceError> for AppError {
             SourceError::WalkDir(_) => "thasia::source::walk_dir",
             SourceError::Archive(_) => "thasia::source::archive",
             SourceError::Cancelled => return Self::Cancelled,
+            SourceError::RateLimited => "thasia::source::rate_limited",
+            SourceError::Unavailable(_) => "thasia::source::unavailable",
+            SourceError::ServerUnreachable => "thasia::source::server_unreachable",
             SourceError::Suwayomi(_) => "thasia::source::suwayomi",
         };
         Self::Source {

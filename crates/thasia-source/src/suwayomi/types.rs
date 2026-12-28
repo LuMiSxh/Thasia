@@ -67,7 +67,6 @@ pub struct SearchResult {
     pub id: i64,
     pub title: String,
     pub thumbnail_url: Option<String>,
-    pub initialized: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

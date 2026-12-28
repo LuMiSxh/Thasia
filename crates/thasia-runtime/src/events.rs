@@ -125,6 +125,8 @@ pub enum ChapterDownloadPhase {
     Downloading,
     /// A single chapter finished downloading.
     Complete,
+    /// The source refused more requests; the batch resumes on its own.
+    RateLimited { resume_in_secs: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,8 +150,18 @@ pub enum DownloadOutcome {
         /// The series folder the chapters were written to.
         output_dir: String,
         skipped_chapters: u32,
+        /// Chapters that could not be fetched. The others are on disk.
+        failed: Vec<FailedChapter>,
     },
     Cancelled,
+}
+
+/// A chapter the batch gave up on, with a reason fit for display.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FailedChapter {
+    pub chapter_id: i64,
+    pub label: String,
+    pub reason: String,
 }
 
 /// Events emitted by `AppServices::download_series`.

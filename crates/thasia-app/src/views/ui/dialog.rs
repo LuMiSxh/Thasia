@@ -10,17 +10,17 @@ use gpui_kit::*;
 
 use super::motion;
 
-actions!(thasia_dialog, [DismissDialog, ConfirmDialog]);
+actions!(thasia_dialog, [DismissDialog]);
 
 const DIALOG_CONTEXT: &str = "ThasiaDialog";
 
-/// Escape dismisses and Enter confirms while focus is inside a [`Dialog`].
-/// A focused text input handles Enter itself, so confirming never fires while typing.
+/// Escape dismisses while focus is inside a [`Dialog`].
 pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", DismissDialog, Some(DIALOG_CONTEXT)),
-        KeyBinding::new("enter", ConfirmDialog, Some(DIALOG_CONTEXT)),
-    ]);
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        DismissDialog,
+        Some(DIALOG_CONTEXT),
+    )]);
 }
 
 /// Focus bookkeeping for one dialog: the handle that carries its key context
@@ -49,44 +49,30 @@ impl DialogFocus {
     }
 
     /// On the dialog's first frame, remember the previous focus owner and move
-    /// focus to `target` (or the dialog itself).
-    fn capture(&self, target: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+    /// focus to the dialog.
+    fn capture(&self, window: &mut Window, cx: &mut App) {
         if self.handle.contains_focused(window, cx) {
             return;
         }
         *self.return_to.borrow_mut() = window.focused(cx);
-        let target = target.unwrap_or_else(|| self.handle.clone());
+        let target = self.handle.clone();
         window.defer(cx, move |window, cx| window.focus(&target, cx));
     }
-}
-
-/// Where a [`Dialog`] sits over its backdrop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DialogPlacement {
-    /// Centred card with a header bar, as Lumi's `<Dialog>`.
-    Center,
-    /// Right-hand sheet that holds its own header.
-    Sheet,
 }
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Lumi `<Dialog>`: a dimmed backdrop over its parent (which must be
-/// `relative`) with a rounded card. Escape and a backdrop click call
-/// `on_dismiss`, Enter calls `on_confirm`, and focus moves into the dialog on
-/// open. The owner closes it by no longer rendering it and calling
+/// `relative`) with a centred card under a header bar. Escape and a backdrop
+/// click call `on_dismiss`, and focus moves into the dialog on open. The owner closes it by no longer rendering it and calling
 /// [`DialogFocus::restore`].
 #[derive(IntoElement)]
 pub(crate) struct Dialog {
     id: ElementId,
     focus: DialogFocus,
-    placement: DialogPlacement,
     width: Pixels,
     title: Option<SharedString>,
-    description: Option<SharedString>,
-    initial_focus: Option<FocusHandle>,
     on_dismiss: Option<Handler>,
-    on_confirm: Option<Handler>,
     children: Vec<AnyElement>,
 }
 
@@ -95,20 +81,11 @@ impl Dialog {
         Self {
             id: id.into(),
             focus: focus.clone(),
-            placement: DialogPlacement::Center,
             width: px(512.),
             title: None,
-            description: None,
-            initial_focus: None,
             on_dismiss: None,
-            on_confirm: None,
             children: Vec::new(),
         }
-    }
-
-    pub(crate) fn placement(mut self, placement: DialogPlacement) -> Self {
-        self.placement = placement;
-        self
     }
 
     pub(crate) fn width(mut self, width: Pixels) -> Self {
@@ -116,30 +93,14 @@ impl Dialog {
         self
     }
 
-    /// Header title of a centred dialog, with a close button.
+    /// Header title, with a close button.
     pub(crate) fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Element inside the dialog that takes focus on open, such as its search input.
-    pub(crate) fn initial_focus(mut self, handle: FocusHandle) -> Self {
-        self.initial_focus = Some(handle);
-        self
-    }
-
     pub(crate) fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
-        self
-    }
-
-    pub(crate) fn on_confirm(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_confirm = Some(Rc::new(handler));
         self
     }
 }
@@ -151,36 +112,21 @@ impl RenderOnce for Dialog {
         let lumi = cx.lumi();
         let viewport = window.viewport_size();
         let (view_w, view_h) = (f32::from(viewport.width), f32::from(viewport.height));
-        self.focus.capture(self.initial_focus, window, cx);
+        self.focus.capture(window, cx);
 
         let dismiss = self.on_dismiss;
         let close_button = dismiss.clone();
         let card = v_flex()
             .id((self.id.clone(), "card"))
             .overflow_hidden()
-            .rounded(px(if self.placement == DialogPlacement::Center {
-                16.
-            } else {
-                12.
-            }))
+            .rounded(px(16.))
             .border_1()
             .border_color(lumi.border)
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
-            .map(|card| match self.placement {
-                DialogPlacement::Center => card
-                    .bg(lumi.raised)
-                    .w(px(f32::from(self.width).min(view_w - 32.)))
-                    .max_h(px(view_h - 32.)),
-                DialogPlacement::Sheet => card
-                    .absolute()
-                    .top(px(40.))
-                    .bottom(px(40.))
-                    .right(px(24.))
-                    .w(px(f32::from(self.width).min(view_w - 128.)))
-                    .bg(lumi.bg)
-                    .p_3(),
-            })
+            .bg(lumi.raised)
+            .w(px(f32::from(self.width).min(view_w - 32.)))
+            .max_h(px(view_h - 32.))
             .when_some(self.title, |card, title| {
                 card.child(
                     h_flex()
@@ -194,25 +140,12 @@ impl RenderOnce for Dialog {
                         .border_b_1()
                         .border_color(lumi.border)
                         .child(
-                            v_flex()
+                            div()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .text_size(px(16.))
-                                        .line_height(px(24.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(title),
-                                )
-                                .when_some(self.description, |col, description| {
-                                    col.child(
-                                        div()
-                                            .mt_1()
-                                            .text_size(px(14.))
-                                            .line_height(px(20.))
-                                            .text_color(lumi.text_muted)
-                                            .child(description),
-                                    )
-                                }),
+                                .text_size(px(16.))
+                                .line_height(px(24.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(title),
                         )
                         .child(
                             div()
@@ -236,7 +169,6 @@ impl RenderOnce for Dialog {
         let enter_id = ElementId::from((self.id.clone(), "enter"));
         let backdrop_id = ElementId::from((self.id.clone(), "backdrop"));
         let backdrop_dismiss = dismiss.clone();
-        let confirm = self.on_confirm;
         div()
             .id(self.id)
             .role(Role::Dialog)
@@ -258,23 +190,7 @@ impl RenderOnce for Dialog {
                     handler(window, cx);
                 }
             })
-            .on_action(move |_: &ConfirmDialog, window, cx| {
-                if let Some(handler) = &confirm {
-                    handler(window, cx);
-                }
-            })
-            .child(match self.placement {
-                DialogPlacement::Center => motion::rise_in(card, enter_id).into_any_element(),
-                // The sheet is absolutely positioned, so it slides in from the
-                // right edge instead of rising.
-                DialogPlacement::Sheet => card
-                    .with_animation(
-                        enter_id,
-                        Animation::new(motion::BASE).with_easing(ease_out_cubic),
-                        |card, t| card.opacity(t).right(px(24. - 16. * (1. - t))),
-                    )
-                    .into_any_element(),
-            })
+            .child(motion::rise_in(card, enter_id))
             .with_animation(
                 backdrop_id,
                 Animation::new(motion::FAST).with_easing(ease_out_cubic),
