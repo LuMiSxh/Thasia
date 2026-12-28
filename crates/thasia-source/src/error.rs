@@ -21,7 +21,15 @@ pub enum SourceError {
     Archive(String),
     #[error("Cancelled")]
     Cancelled,
-    #[error("Suwayomi error: {0}")]
+    /// The source answered 429; the same request succeeds after a pause.
+    #[error("The source is limiting requests. Wait a few minutes and try again.")]
+    RateLimited,
+    /// A failure that may pass on its own, such as a timeout or a 5xx answer.
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("Suwayomi-Server is not responding.")]
+    ServerUnreachable,
+    #[error("{0}")]
     Suwayomi(String),
 }
 

@@ -1,5 +1,7 @@
 mod backend;
 mod discover;
+mod downloads;
+mod extensions;
 mod server;
 mod shell;
 pub(crate) mod update;
@@ -8,7 +10,7 @@ mod wizard;
 pub(crate) use shell::launch;
 
 use crate::images::ThumbnailCache;
-use crate::state::discover::DiscoverState;
+use crate::state::discover::{DiscoverState, DiscoverTab};
 use crate::state::wizard::{ConversionPhase, WizardState, WizardStepId};
 use crate::theme::{self, ActiveLumi as _};
 use crate::views::encoding::{EncodingMut, EncodingTarget};
@@ -36,6 +38,7 @@ actions!(
         GoConvert,
         GoDiscover,
         GoSettings,
+        DiscoverBack,
         ToggleSidebar,
         ToggleTheme,
         SaveSettings,
@@ -124,8 +127,8 @@ pub(crate) struct AppRoot {
     pub(crate) discover_search_input: Entity<InputState>,
     pub(crate) discover_ext_search_input: Entity<InputState>,
     pub(crate) discover_store_inputs: Vec<Entity<InputState>>,
-    pub(crate) extensions_dialog: ui::DialogFocus,
-    pub(crate) series_dialog: ui::DialogFocus,
+    pub(crate) discover_grid_scroll: ScrollHandle,
+    pub(crate) extensions_scroll: UniformListScrollHandle,
     pub(crate) uninstall_dialog: ui::DialogFocus,
     pub(crate) cancel_dialog: ui::DialogFocus,
 
@@ -195,11 +198,10 @@ impl AppRoot {
         let discover_ext_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search extensions"));
 
-        let discover = DiscoverState {
-            selected_source_id: prefs.discover.source_id.clone(),
-            query: prefs.discover.query.clone(),
-            ..DiscoverState::default()
-        };
+        let discover = DiscoverState::remembered(
+            prefs.discover.source_id.clone(),
+            prefs.discover.query.clone(),
+        );
 
         let (status_tx, mut status_rx) = mpsc::unbounded_channel::<RuntimeState>();
         let mut watch = services.discovery().runtime();
@@ -252,8 +254,8 @@ impl AppRoot {
             discover_search_input,
             discover_ext_search_input,
             discover_store_inputs: Vec::new(),
-            extensions_dialog: ui::DialogFocus::new(cx),
-            series_dialog: ui::DialogFocus::new(cx),
+            discover_grid_scroll: ScrollHandle::new(),
+            extensions_scroll: UniformListScrollHandle::new(),
             uninstall_dialog: ui::DialogFocus::new(cx),
             cancel_dialog: ui::DialogFocus::new(cx),
             _subscriptions: Vec::new(),
@@ -273,7 +275,10 @@ impl AppRoot {
                         let became_ready = changed && matches!(state, RuntimeState::Ready { .. });
                         this.suwayomi = state;
                         if became_ready && this.route == Route::Discover {
-                            this.discover_load_sources(cx);
+                            this.discover_load_tab(cx);
+                        }
+                        if !matches!(this.suwayomi, RuntimeState::Ready { .. }) {
+                            this.discover.server.restart_needed = false;
                         }
                         if changed {
                             cx.notify();
@@ -428,7 +433,9 @@ impl AppRoot {
             &self.discover_ext_search_input,
             |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.discover.extension_query = input.read(cx).value().to_string();
+                    this.discover.extensions.query = input.read(cx).value().to_string();
+                    this.extensions_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
             },
@@ -474,9 +481,7 @@ impl AppRoot {
             tracing::debug!(from = ?self.route, to = ?route, "route changed");
             self.route = route;
             if route == Route::Discover {
-                if matches!(self.suwayomi, RuntimeState::Ready { .. }) {
-                    self.discover_load_sources(cx);
-                }
+                self.discover_load_tab(cx);
                 if !self.discover.server.loaded {
                     self.server_refresh(window, cx);
                 }
@@ -728,6 +733,10 @@ impl AppRoot {
             }
         }
 
+        if self.shows_series_page() {
+            hints.push(("Esc".into(), "Back to results"));
+        }
+
         if !self.wizard.converting {
             for (route, key, label) in [
                 (Route::Home, "1", "Home"),
@@ -742,6 +751,25 @@ impl AppRoot {
         }
         hints.push((format!("{primary}B"), "Sidebar"));
         hints
+    }
+
+    fn shows_series_page(&self) -> bool {
+        self.route == Route::Discover
+            && self.discover.active_tab == DiscoverTab::Search
+            && self.discover.series.is_some()
+    }
+
+    fn on_action_discover_back(
+        &mut self,
+        _: &DiscoverBack,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shows_series_page() {
+            self.discover_close_series(cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     fn any_text_input_focused(&self, window: &Window, cx: &App) -> bool {
@@ -941,6 +969,7 @@ impl Render for AppRoot {
             .on_action(cx.listener(Self::on_action_go_convert))
             .on_action(cx.listener(Self::on_action_go_discover))
             .on_action(cx.listener(Self::on_action_go_settings))
+            .on_action(cx.listener(Self::on_action_discover_back))
             .on_action(cx.listener(Self::on_action_toggle_sidebar))
             .on_action(cx.listener(Self::on_action_toggle_theme))
             .on_action(cx.listener(Self::on_action_save_settings))

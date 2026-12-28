@@ -1,5 +1,6 @@
+use super::muted;
 use crate::app::AppRoot;
-use crate::state::discover::{format_bytes, store_url_error};
+use crate::state::server::{format_bytes, store_url_error};
 use crate::theme::{self, ActiveLumi as _};
 use crate::views::ui;
 use chrono::{DateTime, Local, Locale, TimeZone};
@@ -10,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use thasia_runtime::events::RuntimeState;
 
-const SUWAYOMI_URL: &str = "https://github.com/Suwayomi/Suwayomi-Server";
+pub(super) const SUWAYOMI_URL: &str = "https://github.com/Suwayomi/Suwayomi-Server";
 
 /// Chrono locale for a BCP 47 tag such as `de-DE`; `en-US` when the tag is
 /// missing or chrono has no data for it.
@@ -48,71 +49,33 @@ where
     format!("Last checked {}", when.as_deref().unwrap_or(stored))
 }
 
-/// Title (14px medium) over a 12px muted hint.
-fn title_hint(title: &'static str, hint: &'static str, cx: &App) -> Div {
-    let palette = cx.lumi();
-    v_flex()
-        .min_w_0()
-        .flex_1()
-        .child(
-            div()
-                .text_size(px(14.))
-                .line_height(px(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title),
-        )
-        .child(
-            div()
-                .mt_1()
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .text_color(palette.text_muted)
-                .child(hint),
-        )
-}
-
 impl AppRoot {
-    pub(crate) fn render_discover_server(
-        &self,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_discover_server(&self, cx: &mut Context<Self>) -> AnyElement {
+        let server = &self.discover.server;
         let palette = cx.lumi();
-        let srv = &self.discover.server;
-
-        let integration = ui::Section::new("Integration")
-            .description(
-                "Discovery uses Suwayomi-Server for catalog sources and extension management.",
-            )
-            .actions(
-                ui::Button::ghost("suwayomi-link", "Suwayomi-Server")
-                    .sm()
-                    .trailing_icon(IconName::ExternalLink)
-                    .on_click(|_, _, cx| cx.open_url(SUWAYOMI_URL)),
-            );
-
-        let sections = ui::Sections::new()
-            .child(integration)
-            .when_some(srv.error.clone(), |col, err| {
-                col.child(
-                    ui::Alert::new(palette.danger)
-                        .title("Discovery error")
-                        .body(err),
-                )
-            })
-            .child(self.render_install_section(cx))
-            .when(srv.installed.is_some(), |col| {
-                col.child(self.render_stores_section(cx))
-                    .child(self.render_runtime_section(cx))
+        let sections = ui::Sections::new().child(self.render_status_card(cx)).when(
+            server.installed.is_some(),
+            |col| {
+                col.child(self.render_startup_section(cx))
                     .child(self.render_downloads_section(cx))
-            });
-
+                    .child(self.render_stores_section(cx))
+                    .child(self.render_maintenance_section(cx))
+            },
+        );
         div()
             .id("discover-server-scroll")
             .size_full()
             .overflow_y_scroll()
             .px_6()
-            .py_6()
+            .py_4()
+            .when_some(server.error.clone(), |page, message| {
+                page.child(
+                    ui::Alert::new(palette.danger)
+                        .body(message)
+                        .max_w(px(720.))
+                        .mx_auto(),
+                )
+            })
             .child(sections)
             .into_any_element()
     }
@@ -176,150 +139,247 @@ impl AppRoot {
             .into_any_element()
     }
 
-    fn render_install_section(&self, cx: &mut Context<Self>) -> ui::Section {
+    /// Version, size and state, with the one action that fits the state.
+    fn render_status_card(&self, cx: &mut Context<Self>) -> Div {
         let palette = cx.lumi();
-        let srv = &self.discover.server;
-        let info = srv.installed.as_ref();
-        let installing = srv.busy == Some("install");
-        let weak_enabled = cx.entity().downgrade();
+        let server = &self.discover.server;
+        let installed = server.installed.as_ref();
+        let installing = server.busy == Some("install");
+        let ready = matches!(self.suwayomi, RuntimeState::Ready { .. });
+        let starting =
+            matches!(self.suwayomi, RuntimeState::Starting) || server.busy == Some("start");
 
-        let buttons = match info {
-            None => h_flex().flex_wrap().gap_2().child(
+        let actions = match installed {
+            None => h_flex().child(
                 ui::Button::primary("srv-install", "Install Suwayomi-Server (~330 MB)")
                     .icon(IconName::Download)
                     .busy(installing.then_some("Installing…"))
                     .on_click(cx.listener(|this, _, _, cx| this.server_install(cx))),
             ),
             Some(_) => h_flex()
-                .flex_wrap()
                 .gap_2()
+                .child(if ready {
+                    ui::Button::secondary("srv-stop", "Stop")
+                        .icon(IconName::Square)
+                        .busy((server.busy == Some("stop")).then_some("Stopping…"))
+                        .on_click(cx.listener(|this, _, _, cx| this.server_stop(cx)))
+                } else {
+                    ui::Button::primary("srv-start", "Start")
+                        .icon(IconName::Play)
+                        .busy(starting.then_some("Starting…"))
+                        .on_click(cx.listener(|this, _, _, cx| this.server_start(cx)))
+                })
                 .child(
-                    ui::Button::secondary("srv-check-update", "Check update")
-                        .icon(IconName::RefreshCw)
-                        .busy((srv.busy == Some("check-update")).then_some("Checking…"))
-                        .on_click(cx.listener(|this, _, _, cx| this.server_check_update(cx))),
-                )
-                .child(
-                    ui::Button::secondary("srv-reinstall", "Reinstall")
-                        .icon(IconName::Download)
-                        .busy(installing.then_some("Reinstalling…"))
-                        .on_click(cx.listener(|this, _, _, cx| this.server_install(cx))),
-                )
-                .child(
-                    ui::Button::danger("srv-delete", "Delete")
-                        .icon(IconName::Trash)
-                        .busy((srv.busy == Some("delete")).then_some("Deleting…"))
-                        .on_click(cx.listener(|this, _, _, cx| this.server_ask_uninstall(cx))),
+                    ui::Button::secondary("srv-restart", "Restart")
+                        .icon(IconName::RotateCw)
+                        .busy((server.busy == Some("restart")).then_some("Restarting…"))
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, _, cx| this.server_restart(cx))),
                 ),
         };
+        let runtime_error = match &self.suwayomi {
+            RuntimeState::Error { message } => Some(message.clone()),
+            _ => None,
+        };
 
-        // The toggle is inert until Suwayomi is installed.
-        let toggle = ui::Toggle::new("srv-enable-discovery", srv.settings.enabled)
-            .label("Enable Discovery")
-            .on_change(move |checked, _, cx| {
-                if let Some(root) = weak_enabled.upgrade() {
-                    root.update(cx, |this, cx| this.server_set_enabled(checked, cx));
-                }
-            });
-        let toggle_slot = div()
-            .relative()
-            .flex_none()
-            .child(toggle)
-            .when(info.is_none(), |slot| {
-                slot.opacity(0.4)
-                    .child(div().absolute().inset_0().occlude())
-            });
-
-        ui::Section::new("Installation")
-            .description("The local Suwayomi service that powers Discover.")
+        v_flex()
+            .gap_3()
+            .p_4()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.raised)
             .child(
                 h_flex()
-                    .items_start()
+                    .items_center()
                     .justify_between()
                     .gap_4()
                     .child(
                         v_flex()
                             .min_w_0()
+                            .gap_1()
                             .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .line_height(px(20.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(match info {
-                                        Some(info) => format!("Installed {}", info.version),
-                                        None => "Not installed".into(),
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .text_color(palette.text_muted)
-                                    .child(match info {
-                                        Some(info) => {
-                                            format!("{} in app data", format_bytes(info.size))
-                                        }
-                                        None => {
-                                            "Install Suwayomi-Server to enable catalog discovery."
-                                                .into()
-                                        }
-                                    }),
-                            )
-                            .when_some(
-                                srv.update_info.clone().or_else(|| {
-                                    srv.settings.last_update_check.as_ref().map(|checked| {
-                                        last_checked_line(
-                                            checked,
-                                            &Local,
-                                            chrono_locale(sys_locale::get_locale().as_deref()),
-                                        )
-                                    })
-                                }),
-                                |col, line| {
-                                    col.child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
                                         div()
-                                            .mt_1()
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
-                                            .text_color(palette.text_muted)
-                                            .child(line),
+                                            .text_size(px(14.))
+                                            .line_height(px(20.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(match installed {
+                                                Some(info) => {
+                                                    format!("Suwayomi-Server {}", info.version)
+                                                }
+                                                None => "Suwayomi-Server".into(),
+                                            }),
                                     )
+                                    .child(ui::RuntimeBadge::new(&self.suwayomi)),
+                            )
+                            .child(muted(
+                                match installed {
+                                    Some(info) => format!(
+                                        "{} · {}",
+                                        format_bytes(info.size),
+                                        ui::RuntimeBadge::detail(&self.suwayomi)
+                                    ),
+                                    None => ui::RuntimeBadge::detail(&self.suwayomi),
                                 },
-                            ),
+                                cx,
+                            )),
                     )
-                    .child(toggle_slot),
+                    .child(actions.flex_none()),
             )
-            .when(installing, |col| {
-                col.child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
-                                .text_color(palette.text_muted)
-                                .child(srv.install_label.clone())
-                                .child(format!("{}%", srv.install_progress.round() as u32)),
-                        )
-                        .child(ui::ProgressBar::new(
-                            "server-install",
-                            srv.install_progress / 100.,
-                            palette.accent,
-                        )),
+            .when(installing, |card| {
+                card.child(self.render_install_progress(cx))
+            })
+            .when_some(runtime_error, |card, message| {
+                card.child(
+                    ui::Alert::new(palette.danger)
+                        .title("The server could not start")
+                        .body(message),
                 )
             })
-            .child(buttons)
+    }
+
+    pub(super) fn render_install_progress(&self, cx: &mut Context<Self>) -> Div {
+        let palette = cx.lumi();
+        let server = &self.discover.server;
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(muted(server.install_label.clone(), cx))
+                    .child(muted(
+                        format!("{}%", server.install_progress.round() as u32),
+                        cx,
+                    )),
+            )
+            .child(ui::ProgressBar::new(
+                "server-install",
+                server.install_progress / 100.,
+                palette.accent,
+            ))
+    }
+
+    fn render_startup_section(&self, cx: &mut Context<Self>) -> ui::Section {
+        let settings = &self.discover.server.settings;
+        let weak = cx.entity().downgrade();
+        ui::Section::new("Startup").child(
+            ui::Toggle::new("srv-autostart", settings.enabled && settings.auto_start)
+                .label("Start with Thasia")
+                .on_change(move |checked, _, cx| {
+                    if let Some(root) = weak.upgrade() {
+                        root.update(cx, |this, cx| this.server_set_autostart(checked, cx));
+                    }
+                }),
+        )
+    }
+
+    fn render_maintenance_section(&self, cx: &mut Context<Self>) -> ui::Section {
+        let server = &self.discover.server;
+        let installing = server.busy == Some("install");
+        let checked = server.update_info.clone().or_else(|| {
+            server.settings.last_update_check.as_ref().map(|checked| {
+                last_checked_line(
+                    checked,
+                    &Local,
+                    chrono_locale(sys_locale::get_locale().as_deref()),
+                )
+            })
+        });
+        ui::Section::new("Maintenance")
+            .actions(
+                ui::Button::ghost("suwayomi-link", "Suwayomi-Server")
+                    .sm()
+                    .trailing_icon(IconName::ExternalLink)
+                    .on_click(|_, _, cx| cx.open_url(SUWAYOMI_URL)),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .when_some(checked, |col, line| col.child(muted(line, cx)))
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                ui::Button::secondary("srv-check-update", "Check update")
+                                    .sm()
+                                    .icon(IconName::RefreshCw)
+                                    .busy(
+                                        (server.busy == Some("check-update"))
+                                            .then_some("Checking…"),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.server_check_update(cx);
+                                    })),
+                            )
+                            .child(
+                                ui::Button::secondary("srv-reinstall", "Reinstall")
+                                    .sm()
+                                    .icon(IconName::Download)
+                                    .busy(installing.then_some("Reinstalling…"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.server_install(cx)),
+                                    ),
+                            )
+                            .child(
+                                ui::Button::ghost("srv-open-data", "Open data folder")
+                                    .sm()
+                                    .icon(IconName::FolderOpen)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let dir = this.services.discovery().data_dir();
+                                        cx.open_with_system(&dir);
+                                    })),
+                            )
+                            .child(
+                                ui::Button::danger("srv-delete", "Delete")
+                                    .sm()
+                                    .icon(IconName::Trash)
+                                    .busy((server.busy == Some("delete")).then_some("Deleting…"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.server_ask_uninstall(cx);
+                                    })),
+                            ),
+                    ),
+            )
     }
 
     fn render_stores_section(&self, cx: &mut Context<Self>) -> ui::Section {
         let palette = cx.lumi();
         let srv = &self.discover.server;
         ui::Section::new("Extension stores")
-            .description("Suwayomi no longer ships default extension stores. Thasia starts with Keiyoushi, a community-maintained Mihon extension store. Both index.pb and index.json store URLs are supported. Changes apply after restart.")
+            .description("Where extensions come from. Thasia starts with the community Keiyoushi store. Use index.pb or index.json URLs.")
             .child(
-                v_flex().gap_2().children(
+                v_flex()
+                    .gap_2()
+                    .when(srv.restart_needed, |col| {
+                        col.child(
+                            ui::Alert::new(palette.warning).body(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child("Restart the server to use the new stores.")
+                                    .child(
+                                        ui::Button::secondary("srv-stores-restart", "Restart")
+                                            .sm()
+                                            .icon(IconName::RotateCw)
+                                            .busy(
+                                                (srv.busy == Some("restart"))
+                                                    .then_some("Restarting…"),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.server_restart(cx);
+                                            })),
+                                    ),
+                            ),
+                        )
+                    })
+                    .children(
                     self.discover_store_inputs.iter().enumerate().map(|(i, input)| {
                         let error = srv
                             .show_store_errors
@@ -395,180 +455,49 @@ impl AppRoot {
                 )
     }
 
-    fn render_runtime_section(&self, cx: &mut Context<Self>) -> ui::Section {
-        let palette = cx.lumi();
-        let srv = &self.discover.server;
-        let is_ready = matches!(self.suwayomi, RuntimeState::Ready { .. });
-        let weak_autostart = cx.entity().downgrade();
-        let runtime_error = match &self.suwayomi {
-            RuntimeState::Error { message } => Some(message.clone()),
-            _ => None,
-        };
-
-        ui::Section::new("Runtime")
-            .description("Start, stop and monitor the discovery service.")
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        ui::Toggle::new("srv-autostart", srv.settings.auto_start)
-                            .label("Start with Thasia")
-                            .on_change(move |checked, _, cx| {
-                                if let Some(root) = weak_autostart.upgrade() {
-                                    root.update(cx, |this, cx| {
-                                        this.server_set_autostart(checked, cx);
-                                    });
-                                }
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .items_end()
-                            .gap_1()
-                            .child(ui::RuntimeBadge::new(&self.suwayomi).with_icon())
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .text_color(palette.text_muted)
-                                    .child(ui::RuntimeBadge::detail(&self.suwayomi)),
-                            ),
-                    ),
-            )
-            .when_some(runtime_error, |col, message| {
-                col.child(
-                    ui::Alert::new(palette.danger)
-                        .title("Runtime failed")
-                        .body(message),
-                )
-            })
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        ui::Button::primary("srv-start", "Start")
-                            .icon(IconName::Play)
-                            .busy((srv.busy == Some("start")).then_some("Starting…"))
-                            .disabled(is_ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.server_start(cx))),
-                    )
-                    .child(
-                        ui::Button::secondary("srv-stop", "Stop")
-                            .icon(IconName::Square)
-                            .busy((srv.busy == Some("stop")).then_some("Stopping…"))
-                            .disabled(!is_ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.server_stop(cx))),
-                    )
-                    .child(
-                        ui::Button::secondary("srv-restart", "Restart")
-                            .icon(IconName::RotateCw)
-                            .busy((srv.busy == Some("restart")).then_some("Restarting…"))
-                            .on_click(cx.listener(|this, _, _, cx| this.server_restart(cx))),
-                    )
-                    .child(
-                        ui::Button::ghost("srv-open-data", "Open data folder")
-                            .icon(IconName::FolderOpen)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let dir = this.services.discovery().data_dir();
-                                cx.open_with_system(&dir);
-                            })),
-                    ),
-            )
-    }
-
     fn render_downloads_section(&self, cx: &mut Context<Self>) -> ui::Section {
-        let palette = cx.lumi();
-        let dir = self
-            .discover
-            .server
-            .settings
-            .download_dir
-            .clone()
-            .filter(|dir| !dir.is_empty());
+        let server = &self.discover.server;
+        let custom = server.settings.download_dir.is_some();
+        let path = server
+            .download_root
+            .as_ref()
+            .map_or_else(String::new, |root| root.display().to_string());
 
-        ui::Section::new("Downloads")
-            .description("Where downloaded chapters are kept.")
+        ui::Section::new("Download location")
+            .description("Chapters are saved as image folders, one folder per series.")
             .child(
-                h_flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_4()
-                    .child(title_hint(
-                        "Download location",
-                        "Downloaded chapters are stored as CBZ files in a per-series folder.",
-                        cx,
-                    ))
+                v_flex()
+                    .gap_2()
+                    .child(ui::PathDisplay::new(path, "Loading…").w_full())
                     .child(
                         h_flex()
-                            .items_center()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(palette.border)
-                            .bg(palette.bg)
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(palette.text_muted)
-                            .child(if dir.is_some() { "Custom" } else { "Temporary" }),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .h(px(36.))
-                    .min_w_0()
-                    .items_center()
-                    .px_3()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.bg)
-                    .font_family(theme::MONO_FAMILY)
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .text_color(if dir.is_some() {
-                        palette.text
-                    } else {
-                        palette.text_muted
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(dir.unwrap_or_else(|| "Temporary folder".into())),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        ui::Button::secondary("srv-dl-choose", "Choose folder")
-                            .sm()
-                            .icon(IconName::FolderOpen)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.server_choose_download_dir(window, cx);
-                            })),
-                    )
-                    .child(
-                        ui::Button::secondary("srv-dl-system", "Use Downloads")
-                            .sm()
-                            .icon(IconName::Download)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.server_use_system_downloads(cx);
-                            })),
-                    )
-                    .child(
-                        ui::Button::ghost("srv-dl-temp", "Use temporary")
-                            .sm()
-                            .icon(IconName::Clock)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.server_use_temp_downloads(cx);
-                            })),
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                ui::Button::secondary("srv-dl-choose", "Choose folder")
+                                    .sm()
+                                    .icon(IconName::FolderOpen)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.server_choose_download_dir(window, cx);
+                                    })),
+                            )
+                            .child(
+                                ui::Button::secondary("srv-dl-system", "Use Downloads")
+                                    .sm()
+                                    .icon(IconName::Download)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.server_use_system_downloads(cx);
+                                    })),
+                            )
+                            .when(custom, |row| {
+                                row.child(
+                                    ui::Button::ghost("srv-dl-default", "Use default")
+                                        .sm()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.server_use_default_downloads(cx);
+                                        })),
+                                )
+                            }),
                     ),
             )
     }

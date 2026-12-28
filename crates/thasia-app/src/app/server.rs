@@ -2,10 +2,11 @@
 
 use crate::app::AppRoot;
 use crate::app::backend::settle;
-use crate::state::discover::store_url_error;
+use crate::state::server::store_url_error;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use thasia_runtime::AppServices;
+use thasia_runtime::events::RuntimeState;
 use thasia_runtime::state::{DEFAULT_EXTENSION_STORE, DiscoverySettings};
 use thasia_source::suwayomi::InstallProgress;
 use tokio::sync::mpsc;
@@ -34,6 +35,7 @@ impl AppRoot {
                             this.suwayomi = st;
                         }
                         this.rebuild_store_inputs(window, cx);
+                        this.server_refresh_download_root(cx);
                     }
                     Err(lost) => this.discover.server.error = Some(lost.to_string()),
                 }
@@ -57,6 +59,9 @@ impl AppRoot {
     }
 
     fn server_persist_settings(&mut self, next: DiscoverySettings, cx: &mut Context<Self>) {
+        // A running server only reads its extension stores when it starts.
+        let needs_restart = matches!(self.suwayomi, RuntimeState::Ready { .. })
+            && next.extension_stores != self.discover.server.settings.extension_stores;
         self.discover.server.settings = next.clone();
         self.discover.server.error = None;
         cx.notify();
@@ -65,32 +70,38 @@ impl AppRoot {
         self.spawn_backend(
             async move { services.discovery().set_settings(next).await },
             cx,
+            move |this, res, cx| match settle(res) {
+                Ok(()) => {
+                    this.discover.server.restart_needed |= needs_restart;
+                    this.server_refresh_download_root(cx);
+                }
+                Err(err) => this.discover.server.error = Some(err),
+            },
+        );
+    }
+
+    fn server_refresh_download_root(&mut self, cx: &mut Context<Self>) {
+        let services = self.services.clone();
+        self.spawn_backend(
+            async move { services.discovery().download_root().await },
+            cx,
             |this, res, _| {
-                if let Err(err) = settle(res) {
-                    this.discover.server.error = Some(err);
+                if let Ok(root) = res {
+                    this.discover.server.download_root = Some(root);
                 }
             },
         );
     }
 
-    pub(crate) fn server_set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    /// Whether Discover starts its server together with Thasia.
+    pub(crate) fn server_set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
         let mut next = self.discover.server.settings.clone();
-        next.enabled = enabled;
-        self.server_persist_settings(next, cx);
-    }
-
-    pub(crate) fn server_set_autostart(&mut self, auto_start: bool, cx: &mut Context<Self>) {
-        let mut next = self.discover.server.settings.clone();
-        next.auto_start = auto_start;
+        next.enabled = on;
+        next.auto_start = on;
         self.server_persist_settings(next, cx);
     }
 
     pub(crate) fn server_add_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.discover
-            .server
-            .settings
-            .extension_stores
-            .push(String::new());
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("https://example.com/extensions/index.pb")
         });
@@ -177,7 +188,7 @@ impl AppRoot {
         }
     }
 
-    pub(crate) fn server_use_temp_downloads(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn server_use_default_downloads(&mut self, cx: &mut Context<Self>) {
         let mut next = self.discover.server.settings.clone();
         next.download_dir = None;
         self.server_persist_settings(next, cx);

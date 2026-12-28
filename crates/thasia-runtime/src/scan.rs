@@ -143,8 +143,19 @@ async fn scan_local_source(source: &LocalSource) -> AppResult<(ScanReport, ScanG
     // Group by (volume, chapter) to preserve per-chapter granularity.
     // OrderedFloat gives a real total order over f32 (NaN sorts after everything).
     let mut chapter_map: BTreeMap<(u32, OrderedFloat<f32>), Vec<_>> = BTreeMap::new();
+    // A source usually leaves the volume out for chapters newer than the last
+    // collected one, so those follow the known volumes. Loose pages stay in volume 1.
+    let last_volume = parsed_images
+        .iter()
+        .filter_map(|parsed| parsed.identifier.volume)
+        .max()
+        .unwrap_or(0);
     for parsed in parsed_images {
-        let vol = parsed.identifier.volume.unwrap_or(1).max(1);
+        let vol = match (parsed.identifier.volume, parsed.identifier.chapter) {
+            (Some(volume), _) => volume.max(1),
+            (None, Some(_)) => last_volume.saturating_add(1),
+            (None, None) => 1,
+        };
         let chapter = OrderedFloat(parsed.identifier.chapter.unwrap_or(0.0));
         chapter_map.entry((vol, chapter)).or_default().push(parsed);
     }
@@ -274,6 +285,38 @@ mod tests {
         );
         let pages: Vec<usize> = report.volumes.iter().map(|v| v.pages.len()).collect();
         assert_eq!(pages, vec![2, 1]);
+    }
+
+    #[tokio::test]
+    async fn chapters_without_a_volume_form_the_volume_after_the_last_known_one() {
+        let report = scan(&[
+            "001-1/001.png",
+            "004-152.5/001.png",
+            "Chapter 153/001.png",
+            "Chapter 154/001.png",
+        ])
+        .await;
+        let volumes: Vec<u32> = report.volumes.iter().map(|v| v.source_volume_num).collect();
+        assert_eq!(volumes, [1, 4, 5, 5]);
+    }
+
+    #[tokio::test]
+    async fn a_source_without_any_volume_and_loose_pages_stay_in_volume_one() {
+        let unnumbered = scan(&["Chapter 1/001.png", "Chapter 2/001.png"]).await;
+        let volumes: Vec<u32> = unnumbered
+            .volumes
+            .iter()
+            .map(|v| v.source_volume_num)
+            .collect();
+        assert_eq!(volumes, [1, 1]);
+
+        let loose_cover = scan(&["cover.png", "002-7/001.png"]).await;
+        let volumes: Vec<u32> = loose_cover
+            .volumes
+            .iter()
+            .map(|v| v.source_volume_num)
+            .collect();
+        assert_eq!(volumes, [1, 2]);
     }
 
     #[tokio::test]

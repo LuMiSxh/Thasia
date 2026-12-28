@@ -1,236 +1,107 @@
-//! Pure state for Discover (catalog search, series detail, downloads, and Suwayomi server).
+//! Pure state for Discover: tabs, source search and the open series.
 
+use crate::state::download::Download;
+use crate::state::extensions::ExtensionsState;
+use crate::state::series::{LoadedSeries, SeriesLoad, SeriesPage};
+use crate::state::server::ServerPanelState;
 use std::collections::HashSet;
-use thasia_runtime::discovery::chapter_dir_name;
-use thasia_runtime::events::{ChapterDownloadPhase, DownloadEvent, DownloadOutcome};
-use thasia_runtime::state::DiscoverySettings;
-use thasia_source::suwayomi::{
-    ChapterMeta, ExtensionInfo, InstallProgress, InstalledInfo, SearchPage, SearchResult,
-    SourceInfo,
-};
+use thasia_runtime::discovery::SeriesDetail;
+use thasia_source::suwayomi::{SearchPage, SearchResult, SourceInfo};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum DiscoverTab {
     #[default]
-    Catalog,
+    Search,
+    Extensions,
     Server,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct DownloadProgressState {
-    pub(crate) current: u32,
-    pub(crate) total: u32,
-    pub(crate) label: String,
-    pub(crate) finished: Option<FinishedDownload>,
-    pub(crate) cancelled: bool,
-    /// Chapters of the current batch that were already on disk.
-    pub(crate) skipped: u32,
-    pub(crate) phase: Option<ChapterDownloadPhase>,
-    pub(crate) tick: u32,
-}
-
-/// A download batch that ran to the end.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FinishedDownload {
-    pub(crate) dir: String,
-    pub(crate) skipped: u32,
-}
-
-impl FinishedDownload {
-    /// One-line result, e.g. `Downloaded 3 chapters · 2 already on disk`.
-    pub(crate) fn summary(&self, downloaded: u32) -> String {
-        let plural = |n: u32| if n == 1 { "chapter" } else { "chapters" };
-        match (downloaded, self.skipped) {
-            (0, skipped) => format!(
-                "Nothing to download: {skipped} {} already on disk",
-                plural(skipped)
-            ),
-            (n, 0) => format!("Downloaded {n} {}", plural(n)),
-            (n, skipped) => format!("Downloaded {n} {} · {skipped} already on disk", plural(n)),
-        }
-    }
-}
-
-impl DownloadProgressState {
-    pub(crate) fn apply(&mut self, event: DownloadEvent) {
-        match event {
-            DownloadEvent::Start(start) => {
-                self.total = start.total_chapters;
-                self.current = 0;
-                self.label = start.series_title;
-                self.finished = None;
-                self.cancelled = false;
-                self.skipped = start.skipped_chapters;
-                self.phase = Some(ChapterDownloadPhase::Downloading);
-                self.tick = 0;
-            }
-            DownloadEvent::Chapter(ch) => {
-                self.current = ch.current;
-                self.total = ch.total;
-                self.label = ch.current_chapter;
-                self.phase = Some(ch.phase);
-                self.tick = ch.tick;
-            }
-            DownloadEvent::Complete(done) => match done.outcome {
-                DownloadOutcome::Finished {
-                    output_dir,
-                    skipped_chapters,
-                } => {
-                    self.finished = Some(FinishedDownload {
-                        dir: output_dir,
-                        skipped: skipped_chapters,
-                    });
-                }
-                DownloadOutcome::Cancelled => self.cancelled = true,
-            },
-        }
-    }
-
-    pub(crate) fn is_visible(&self) -> bool {
-        self.total > 0 || self.finished.is_some() || self.cancelled
-    }
-
-    pub(crate) fn progress_percent(&self) -> f32 {
-        if self.finished.is_some() {
-            return 100.0;
-        }
-        if self.total == 0 {
-            return 0.0;
-        }
-        if self.current > 0 {
-            (self.current as f32 / self.total as f32) * 100.0
-        } else if self.phase == Some(ChapterDownloadPhase::Downloading) {
-            (0.08 + ((self.tick % 18) as f32 / 18.0) * 0.22) * 100.0
-        } else {
-            0.0
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ServerPanelState {
-    pub(crate) settings: DiscoverySettings,
-    pub(crate) installed: Option<InstalledInfo>,
-    pub(crate) busy: Option<&'static str>,
-    pub(crate) error: Option<String>,
-    pub(crate) install_progress: f32,
-    pub(crate) install_label: String,
-    pub(crate) update_info: Option<String>,
-    pub(crate) loaded: bool,
-    /// Set by a failed save so the store inputs show their errors live while the user fixes them.
-    pub(crate) show_store_errors: bool,
-    /// The delete confirmation dialog is showing.
-    pub(crate) confirm_uninstall: bool,
-}
-
-impl ServerPanelState {
-    /// Record an install lookup. Success clears an earlier lookup error.
-    pub(crate) fn apply_installed_lookup(&mut self, lookup: Result<Option<InstalledInfo>, String>) {
-        match lookup {
-            Ok(info) => {
-                self.installed = info;
-                self.error = None;
-            }
-            Err(message) => {
-                self.installed = None;
-                self.error = Some(message);
-            }
-        }
-    }
-
-    /// End an uninstall. A failure keeps the install on record, since it is
-    /// still on disk.
-    pub(crate) fn finish_uninstall(&mut self, result: Result<(), String>) {
-        self.busy = None;
-        match result {
-            Ok(()) => self.installed = None,
-            Err(message) => self.error = Some(message),
-        }
-    }
-
-    pub(crate) fn apply_install_progress(&mut self, progress: InstallProgress) {
-        match progress {
-            InstallProgress::Downloading { bytes, total } => {
-                self.install_progress = match total {
-                    Some(t) if t > 0 => (bytes as f32 / t as f32) * 100.0,
-                    _ => 8.0,
-                };
-                self.install_label = match total {
-                    Some(t) => format!("Downloading {} / {}", format_bytes(bytes), format_bytes(t)),
-                    None => format!("Downloading {}", format_bytes(bytes)),
-                };
-            }
-            InstallProgress::Verifying => {
-                self.install_progress = self.install_progress.max(99.0);
-                self.install_label = "Verifying checksum".into();
-            }
-            InstallProgress::Extracting => {
-                self.install_progress = self.install_progress.max(99.5);
-                self.install_label = "Extracting archive".into();
-            }
-            InstallProgress::Complete { version } => {
-                self.install_progress = 100.0;
-                self.install_label = format!("Installed {version}");
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DiscoverState {
     pub(crate) active_tab: DiscoverTab,
     pub(crate) sources: Vec<SourceInfo>,
+    pub(crate) sources_error: Option<String>,
     pub(crate) selected_source_id: String,
     pub(crate) query: String,
     pub(crate) results: Vec<SearchResult>,
     /// Index in `results` of the first item the latest fetch added, so only
     /// newly arrived cards play their entrance.
     pub(crate) batch_start: usize,
-    pub(crate) selected_series: Option<SearchResult>,
-    pub(crate) chapters: Vec<ChapterMeta>,
-    pub(crate) selected_chapter_ids: HashSet<i64>,
     pub(crate) searching: bool,
     pub(crate) loading_more: bool,
     pub(crate) page: u32,
     pub(crate) has_next_page: bool,
-    pub(crate) loading_chapters: bool,
-    pub(crate) downloading: bool,
-    pub(crate) convert_after: bool,
-    /// Fetch selected chapters again even when their folder already exists.
-    pub(crate) redownload: bool,
-    /// A cancel was requested for the running download.
-    pub(crate) cancelling: bool,
+    /// A search for the current `results` came back.
+    completed: bool,
     /// Query the current `results` were fetched with; later pages reuse it even if the input changed.
     pub(crate) searched_query: String,
     /// Bumped whenever `results` are reset; a response from an older generation is stale.
     pub(crate) generation: u64,
-    pub(crate) sources_error: Option<String>,
     pub(crate) search_error: Option<String>,
     pub(crate) more_error: Option<String>,
-    pub(crate) download_error: Option<String>,
-    pub(crate) detail_error: Option<String>,
-    pub(crate) download_progress: DownloadProgressState,
-
-    // Extensions manager modal
-    pub(crate) extensions_open: bool,
-    pub(crate) extensions: Vec<ExtensionInfo>,
-    pub(crate) extensions_loading: bool,
-    pub(crate) extensions_busy_pkg: Option<String>,
-    pub(crate) extensions_error: Option<String>,
-    /// Package name and message of the last failed install or removal, shown under that row.
-    pub(crate) extension_row_error: Option<(String, String)>,
-    pub(crate) extension_query: String,
-
-    // Server panel
+    /// The series page covering the results.
+    pub(crate) series: Option<SeriesPage>,
+    /// Pick CBZ output for downloads instead of raw images.
+    pub(crate) convert_after: bool,
+    pub(crate) download: Option<Download>,
+    pub(crate) extensions: ExtensionsState,
     pub(crate) server: ServerPanelState,
 }
 
 impl DiscoverState {
-    pub(crate) fn reset_selection(&mut self) {
-        self.selected_series = None;
-        self.chapters.clear();
-        self.selected_chapter_ids.clear();
-        self.detail_error = None;
+    /// The state for a new window, with the last used source and query.
+    pub(crate) fn remembered(source_id: String, query: String) -> Self {
+        Self {
+            selected_source_id: source_id,
+            query,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn open_series(&mut self, result: SearchResult) {
+        self.series = Some(SeriesPage {
+            result,
+            load: SeriesLoad::Loading,
+        });
+    }
+
+    /// Fill the open series page, unless another series was opened meanwhile
+    /// or an earlier request for the same one already did.
+    pub(crate) fn apply_series(&mut self, manga_id: i64, detail: Result<SeriesDetail, String>) {
+        let Some(page) = self
+            .series
+            .as_mut()
+            .filter(|p| p.result.id == manga_id && matches!(p.load, SeriesLoad::Loading))
+        else {
+            return;
+        };
+        page.load = match detail {
+            Ok(detail) => SeriesLoad::Loaded(Box::new(LoadedSeries::new(detail))),
+            Err(message) => SeriesLoad::Failed(message),
+        };
+    }
+
+    /// The open series once its chapters are in.
+    pub(crate) fn loaded_series(&self) -> Option<&LoadedSeries> {
+        match &self.series.as_ref()?.load {
+            SeriesLoad::Loaded(series) => Some(series),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn loaded_series_mut(&mut self) -> Option<&mut LoadedSeries> {
+        match &mut self.series.as_mut()?.load {
+            SeriesLoad::Loaded(series) => Some(series),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_no_results(&self) -> bool {
+        self.completed && self.results.is_empty()
+    }
+
+    pub(crate) fn is_downloading(&self) -> bool {
+        self.download.as_ref().is_some_and(Download::is_running)
     }
 
     pub(crate) fn reset_results(&mut self) {
@@ -240,7 +111,8 @@ impl DiscoverState {
         self.more_error = None;
         self.loading_more = false;
         self.generation += 1;
-        self.reset_selection();
+        self.completed = false;
+        self.series = None;
     }
 
     /// Start a search for the current source and query. A missing source or
@@ -285,6 +157,7 @@ impl DiscoverState {
                 self.batch_start = 0;
                 self.page = 1;
                 self.has_next_page = page.has_next_page;
+                self.completed = true;
             }
             Err(message) => self.search_error = Some(message),
         }
@@ -339,95 +212,6 @@ impl DiscoverState {
             Err(message) => self.more_error = Some(message),
         }
     }
-
-    /// Select or deselect a chapter. Only one release of a chapter number can
-    /// be downloaded, so selecting one replaces any other selected release of
-    /// the same number.
-    pub(crate) fn toggle_chapter(&mut self, id: i64) {
-        if self.selected_chapter_ids.remove(&id) {
-            return;
-        }
-        let Some(chosen) = self.chapters.iter().find(|c| c.id == id) else {
-            return;
-        };
-        let number = chapter_dir_name(chosen);
-        let rivals: Vec<i64> = self
-            .chapters
-            .iter()
-            .filter(|c| c.id != id && chapter_dir_name(c) == number)
-            .map(|c| c.id)
-            .collect();
-        for rival in rivals {
-            self.selected_chapter_ids.remove(&rival);
-        }
-        self.selected_chapter_ids.insert(id);
-    }
-
-    /// Select one release per chapter number: the first one in list order.
-    pub(crate) fn select_all_chapters(&mut self) {
-        self.selected_chapter_ids = self.one_release_per_number();
-    }
-
-    /// Whether Select all would change nothing.
-    pub(crate) fn all_numbers_selected(&self) -> bool {
-        self.selected_chapter_ids == self.one_release_per_number()
-    }
-
-    fn one_release_per_number(&self) -> HashSet<i64> {
-        let mut seen = HashSet::new();
-        self.chapters
-            .iter()
-            .filter(|c| seen.insert(chapter_dir_name(c)))
-            .map(|c| c.id)
-            .collect()
-    }
-
-    /// Chapter numbers (as folder names) that more than one listed release shares.
-    pub(crate) fn duplicated_numbers(&self) -> HashSet<String> {
-        let mut seen = HashSet::new();
-        self.chapters
-            .iter()
-            .map(chapter_dir_name)
-            .filter(|number| !seen.insert(number.clone()))
-            .collect()
-    }
-
-    pub(crate) fn clear_chapter_selection(&mut self) {
-        self.selected_chapter_ids.clear();
-    }
-
-    pub(crate) fn selected_chapters_sorted(&self) -> Vec<ChapterMeta> {
-        let mut selected: Vec<ChapterMeta> = self
-            .chapters
-            .iter()
-            .filter(|ch| self.selected_chapter_ids.contains(&ch.id))
-            .cloned()
-            .collect();
-        selected.sort_by(|a, b| a.chapter_number.total_cmp(&b.chapter_number));
-        selected
-    }
-
-    pub(crate) fn filtered_extensions(&self) -> Vec<&ExtensionInfo> {
-        let query = self.extension_query.trim().to_lowercase();
-        if query.is_empty() {
-            return self.extensions.iter().collect();
-        }
-        self.extensions
-            .iter()
-            .filter(|ext| {
-                ext.name.to_lowercase().contains(&query)
-                    || ext.pkg_name.to_lowercase().contains(&query)
-                    || ext
-                        .lang
-                        .as_deref()
-                        .is_some_and(|l| l.to_lowercase().contains(&query))
-                    || ext
-                        .version_name
-                        .as_deref()
-                        .is_some_and(|v| v.to_lowercase().contains(&query))
-            })
-            .collect()
-    }
 }
 
 /// One page of a catalog search, as sent to the backend.
@@ -450,210 +234,16 @@ pub(crate) fn resolve_selected_source(sources: &[SourceInfo], remembered: &str) 
     }
 }
 
-/// Why an extension store URL cannot be saved, or `None` when it is fine.
-pub(crate) fn store_url_error(url: &str) -> Option<&'static str> {
-    let url = url.trim();
-    if url.is_empty() {
-        return Some("Enter a store URL or remove this row.");
-    }
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
-    match rest {
-        Some(rest) if !rest.is_empty() && !rest.contains(char::is_whitespace) => None,
-        _ => Some("Use an http:// or https:// URL."),
-    }
-}
-
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    if bytes == 0 {
-        return "0 B".into();
-    }
-    let mut value = bytes as f64;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if value >= 10.0 || unit == 0 {
-        format!("{value:.0} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use thasia_runtime::events::{ChapterDownloadEvent, DownloadCompleteEvent, DownloadStartEvent};
-
-    #[test]
-    fn download_progress_transitions() {
-        let mut dp = DownloadProgressState::default();
-        assert!(!dp.is_visible());
-
-        dp.apply(DownloadEvent::Start(DownloadStartEvent {
-            series_title: "Dorohedoro".into(),
-            total_chapters: 4,
-            skipped_chapters: 1,
-        }));
-        assert!(dp.is_visible());
-        assert_eq!(dp.progress_percent(), 8.0);
-
-        dp.apply(DownloadEvent::Chapter(ChapterDownloadEvent {
-            current_chapter: "Ch 2".into(),
-            current: 2,
-            total: 4,
-            phase: ChapterDownloadPhase::Complete,
-            tick: 1,
-        }));
-        assert_eq!(dp.progress_percent(), 50.0);
-
-        dp.apply(DownloadEvent::Complete(DownloadCompleteEvent {
-            outcome: DownloadOutcome::Finished {
-                output_dir: "/tmp/dorohedoro".into(),
-                skipped_chapters: 1,
-            },
-        }));
-        assert_eq!(dp.progress_percent(), 100.0);
-        let finished = dp.finished.unwrap();
-        assert_eq!(finished.dir, "/tmp/dorohedoro");
-        assert_eq!(
-            finished.summary(4),
-            "Downloaded 4 chapters · 1 already on disk"
-        );
-    }
-
-    #[test]
-    fn cancelled_download_keeps_its_progress_and_restart_clears_it() {
-        let mut dp = DownloadProgressState::default();
-        dp.apply(DownloadEvent::Start(DownloadStartEvent {
-            series_title: "Dorohedoro".into(),
-            total_chapters: 4,
-            skipped_chapters: 0,
-        }));
-        dp.apply(DownloadEvent::Chapter(ChapterDownloadEvent {
-            current_chapter: "Chapter 1".into(),
-            current: 1,
-            total: 4,
-            phase: ChapterDownloadPhase::Complete,
-            tick: 1,
-        }));
-        dp.apply(DownloadEvent::Complete(DownloadCompleteEvent {
-            outcome: DownloadOutcome::Cancelled,
-        }));
-        assert!(dp.cancelled && dp.finished.is_none());
-        assert_eq!(dp.progress_percent(), 25.0);
-
-        dp.apply(DownloadEvent::Start(DownloadStartEvent {
-            series_title: "Dorohedoro".into(),
-            total_chapters: 2,
-            skipped_chapters: 0,
-        }));
-        assert!(!dp.cancelled);
-    }
-
-    #[test]
-    fn finished_summary_reports_skips() {
-        let finished = |skipped| FinishedDownload {
-            dir: String::new(),
-            skipped,
-        };
-        assert_eq!(finished(0).summary(1), "Downloaded 1 chapter");
-        assert_eq!(
-            finished(3).summary(0),
-            "Nothing to download: 3 chapters already on disk"
-        );
-    }
-
-    fn release(id: i64, number: f32, scanlator: &str) -> ChapterMeta {
-        ChapterMeta {
-            id,
-            name: format!("Ch {number}"),
-            chapter_number: number,
-            volume_number: None,
-            scanlator: Some(scanlator.into()),
-            downloaded: false,
-        }
-    }
-
-    fn with_duplicates() -> DiscoverState {
-        DiscoverState {
-            chapters: vec![
-                release(10, 2.0, "A"),
-                release(11, 2.0, "B"),
-                release(12, 1.0, "A"),
-                release(13, 1.5, "A"),
-                release(14, 1.0, "C"),
-            ],
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn select_all_picks_the_first_listed_release_of_each_number() {
-        let mut d = with_duplicates();
-        d.select_all_chapters();
-        let mut ids: Vec<i64> = d.selected_chapter_ids.iter().copied().collect();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![10, 12, 13]);
-        assert!(d.all_numbers_selected());
-    }
-
-    #[test]
-    fn selecting_a_release_replaces_a_rival_of_the_same_number() {
-        let mut d = with_duplicates();
-        d.toggle_chapter(10);
-        d.toggle_chapter(11);
-        assert_eq!(d.selected_chapter_ids, HashSet::from([11]));
-        d.toggle_chapter(11);
-        assert!(d.selected_chapter_ids.is_empty());
-    }
-
-    #[test]
-    fn duplicated_numbers_lists_shared_folder_names() {
-        let d = with_duplicates();
-        assert_eq!(
-            d.duplicated_numbers(),
-            HashSet::from(["001-2".to_string(), "001-1".to_string()])
-        );
-    }
-
-    #[test]
-    fn selected_chapters_are_sorted_by_number() {
-        let mut d = DiscoverState {
-            chapters: vec![
-                ChapterMeta {
-                    id: 2,
-                    name: "Ch 10".into(),
-                    chapter_number: 10.0,
-                    volume_number: None,
-                    scanlator: None,
-                    downloaded: false,
-                },
-                ChapterMeta {
-                    id: 1,
-                    name: "Ch 2".into(),
-                    chapter_number: 2.0,
-                    volume_number: None,
-                    scanlator: Some("Scan".into()),
-                    downloaded: true,
-                },
-            ],
-            ..Default::default()
-        };
-        d.select_all_chapters();
-        let sorted = d.selected_chapters_sorted();
-        assert_eq!(sorted.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 2]);
-    }
+    use thasia_source::suwayomi::MangaDetail;
 
     fn result(id: i64) -> SearchResult {
         SearchResult {
             id,
             title: format!("Title {id}"),
             thumbnail_url: None,
-            initialized: false,
         }
     }
 
@@ -763,43 +353,53 @@ mod tests {
         assert_eq!(ids, vec![1, 2, 3]);
     }
 
-    fn installed(version: &str) -> Option<InstalledInfo> {
-        Some(InstalledInfo {
-            version: version.into(),
-            size: 1,
-        })
-    }
-
-    fn installed_version(panel: &ServerPanelState) -> Option<&str> {
-        panel.installed.as_ref().map(|i| i.version.as_str())
-    }
-
     #[test]
-    fn failed_uninstall_keeps_the_install_on_record() {
-        let mut panel = ServerPanelState {
-            installed: installed("v2.4"),
-            busy: Some("delete"),
+    fn no_results_shows_only_after_a_completed_empty_search() {
+        let mut d = DiscoverState {
+            selected_source_id: "src".into(),
+            query: "berserk".into(),
             ..Default::default()
         };
-        panel.finish_uninstall(Err("permission denied".into()));
-        assert_eq!(installed_version(&panel), Some("v2.4"));
-        assert_eq!(panel.busy, None);
-        assert_eq!(panel.error.as_deref(), Some("permission denied"));
+        assert!(!d.has_no_results(), "a remembered query is not a search");
+        let request = d.begin_search().unwrap();
+        assert!(!d.has_no_results());
+        d.apply_search(&request, Ok(page(&[], false)));
+        assert!(d.has_no_results());
+        d.reset_results();
+        assert!(!d.has_no_results());
+    }
 
-        panel.busy = Some("delete");
-        panel.finish_uninstall(Ok(()));
-        assert_eq!(installed_version(&panel), None);
+    fn detail(title: &str) -> SeriesDetail {
+        SeriesDetail {
+            manga: MangaDetail {
+                id: 0,
+                title: title.into(),
+                author: None,
+                artist: None,
+                description: None,
+                thumbnail_url: None,
+            },
+            chapters: Vec::new(),
+            on_disk: HashSet::new(),
+        }
+    }
+
+    fn open_title(d: &DiscoverState) -> Option<&str> {
+        d.loaded_series().map(|s| s.manga.title.as_str())
     }
 
     #[test]
-    fn successful_lookup_clears_an_earlier_lookup_error() {
-        let mut panel = ServerPanelState::default();
-        panel.apply_installed_lookup(Err("disk unreadable".into()));
-        assert_eq!(panel.error.as_deref(), Some("disk unreadable"));
-
-        panel.apply_installed_lookup(Ok(installed("v2.4")));
-        assert_eq!(panel.error, None);
-        assert_eq!(installed_version(&panel), Some("v2.4"));
+    fn late_chapters_of_a_previous_series_are_dropped() {
+        let mut d = DiscoverState::default();
+        d.open_series(result(1));
+        d.open_series(result(2));
+        d.apply_series(1, Ok(detail("first")));
+        assert_eq!(open_title(&d), None);
+        d.apply_series(2, Ok(detail("second")));
+        d.apply_series(1, Err("late failure".into()));
+        assert_eq!(open_title(&d), Some("second"));
+        d.apply_series(2, Ok(detail("answer to an earlier opening")));
+        assert_eq!(open_title(&d), Some("second"));
     }
 
     fn source(id: &str) -> SourceInfo {
@@ -817,22 +417,5 @@ mod tests {
         assert_eq!(resolve_selected_source(&two, "gone"), "");
         assert_eq!(resolve_selected_source(&[source("a")], "gone"), "a");
         assert_eq!(resolve_selected_source(&[], "a"), "");
-    }
-
-    #[test]
-    fn store_urls_must_be_http() {
-        assert_eq!(store_url_error("https://x.dev/index.pb"), None);
-        assert_eq!(store_url_error("  http://x.dev/index.json "), None);
-        assert_eq!(
-            store_url_error(""),
-            Some("Enter a store URL or remove this row.")
-        );
-        for bad in ["ftp://x.dev", "x.dev/index.pb", "https://", "https://a b"] {
-            assert_eq!(
-                store_url_error(bad),
-                Some("Use an http:// or https:// URL."),
-                "{bad}"
-            );
-        }
     }
 }

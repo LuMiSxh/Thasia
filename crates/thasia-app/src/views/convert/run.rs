@@ -1,6 +1,6 @@
 use super::{StepFooter, fr};
 use crate::app::AppRoot;
-use crate::state::discover::format_bytes;
+use crate::state::server::format_bytes;
 use crate::state::wizard::ConversionPhase;
 use crate::theme::{self, ActiveLumi as _};
 use crate::views::ui::{self, BadgeTone};

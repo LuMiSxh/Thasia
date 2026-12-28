@@ -4,7 +4,8 @@
 //! executor (such as GPUI) run these methods on the application's Tokio
 //! runtime and exchange results over channels or `watch` receivers.
 
-pub mod conversion;
+pub mod chapter_batch;
+mod conversion;
 pub mod discovery;
 pub mod error;
 pub mod events;

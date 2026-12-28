@@ -52,8 +52,6 @@ pub(crate) struct Lumi {
     pub info: Tone,
     /// Base of every dimming layer over content or images; apply an opacity.
     pub scrim: Hsla,
-    /// Text on a `scrim` layer.
-    pub on_scrim: Hsla,
     /// Modal backdrop: `scrim` at the opacity that suits the theme.
     pub overlay: Hsla,
     /// Knob of an unchecked toggle; drawn with a `border_strong` edge.
@@ -97,7 +95,6 @@ fn lumi(dark: bool) -> Lumi {
             danger: tone(0xe5aaa2, 0x351916, 0x83453e),
             info: tone(0xceb6b1, 0x281e1c, 0x665651),
             scrim: color(0x0c0605),
-            on_scrim: color(0xfff4ea),
             overlay: color(0x0c0605).opacity(0.5),
             toggle_thumb: color(0xb8aca8),
             volume_slots: [
@@ -127,7 +124,6 @@ fn lumi(dark: bool) -> Lumi {
             danger: tone(0x944035, 0xf8eae7, 0xd6aaa3),
             info: tone(0x654c47, 0xf1e9e6, 0xcebbb5),
             scrim: color(0x1d120e),
-            on_scrim: color(0xfff4ea),
             overlay: color(0x1d120e).opacity(0.28),
             toggle_thumb: color(0xfefdfc),
             volume_slots: [
